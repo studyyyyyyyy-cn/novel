@@ -5,7 +5,12 @@ API 配置文件
 """
 
 import os
+from pathlib import Path
+from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
+
+# 自动加载项目根目录的 .env 文件
+load_dotenv(Path(__file__).parent / ".env")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "deepseek-v4-flash")
