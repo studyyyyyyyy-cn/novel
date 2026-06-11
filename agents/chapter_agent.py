@@ -52,7 +52,7 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
 使用 ChapterTool 工具:
 - thinking: 简要思考本章核心事件(1-2句话即可)
 - chapter_title: 章节标题
-- chapter_content: 完整正文，**3000-4000字**，文笔流畅，推动主线和情感线
+- chapter_content: 完整正文，**2000字左右**，文笔流畅，推动主线和情感线
 
 参考:
 【世界观】{world_setting[:400]}
@@ -64,7 +64,7 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
     messages = [system]
     if prev_content:
         messages.append(HumanMessage(content=f"【上一章结尾】\n...{prev_content}"))
-    messages.append(HumanMessage(content=f"撰写第{chapter_idx+1}章，3000-4000字。"))
+    messages.append(HumanMessage(content=f"撰写第{chapter_idx+1}章，2000字左右。"))
 
     # 生成 + 空内容重试（最多3次）
     chapter_title = f"第{chapter_idx+1}章"
@@ -93,7 +93,7 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
         else:
             logger.log("章节Agent", f"第{chapter_idx+1}章 重试{attempt+1}/3 (当前{len(chapter_content)}字)")
             if attempt < 2:
-                messages.append(HumanMessage(content="上一轮生成的内容为空或过短，请重新生成完整章节，3000-4000字。"))
+                messages.append(HumanMessage(content="上一轮生成的内容为空或过短，请重新生成完整章节，2000字。"))
 
     volume_num = _infer_volume(chapter_idx, state.get("volume_outline", ""),
                                state.get("chapter_count", 8))
