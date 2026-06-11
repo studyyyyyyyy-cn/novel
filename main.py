@@ -23,6 +23,8 @@ Agent 列表：
 """
 
 from menu import main_menu
+from interrupt_handler import setup as setup_interrupt
 
 if __name__ == "__main__":
+    setup_interrupt()
     main_menu()

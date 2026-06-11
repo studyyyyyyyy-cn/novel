@@ -3,6 +3,7 @@
 
 主菜单 → 项目菜单 → 各编辑模式
 每种模式调用不同的 Agent，生成后新旧对比让用户选择保留哪个。
+支持 Ctrl+C 中断生成。
 """
 
 import os
@@ -13,6 +14,9 @@ from project_manager import (
     save_chapter, save_all, extract_novel_name, PROJECTS_ROOT,
 )
 from logger import init_logger, get_logger
+from interrupt_handler import (
+    is_interrupted, reset_interrupted, check_interrupt, setup as setup_interrupt,
+)
 
 
 # ============================================================
@@ -80,10 +84,17 @@ def edit_mode(
 
     old_content = state.get(component_key, "")
     print(f"\n当前{component_name}: {'有内容 ' + str(len(old_content)) + ' 字' if old_content else '（空）'}")
-    print("\n正在调用 Agent 生成新的{}...\n".format(component_name))
+    print("\n正在调用 Agent 生成新的{}... (Ctrl+C 可中断)\n".format(component_name))
 
     try:
         result = agent_fn(state, llm)
+
+        # 检查是否在生成过程中被中断
+        if is_interrupted():
+            print(f"\n⏸ {component_name}生成已中断，保留原有内容。")
+            reset_interrupted()
+            input("\n按回车返回...")
+            return state
 
         new_content = result.get(component_key, "")
         if not new_content:
@@ -152,6 +163,11 @@ def edit_mode(
             elif choice == "0":
                 return state
 
+    except KeyboardInterrupt:
+        print(f"\n⏸ {component_name}生成已被用户中断，保留原有内容。")
+        reset_interrupted()
+        input("\n按回车返回...")
+        return state
     except Exception as e:
         print(f"\n[错误] {e}")
         import traceback
@@ -224,32 +240,46 @@ def generate_chapters_interactive(project_dir: str, state: dict, llm):
     if not to_generate:
         return state
 
-    print(f"\n即将生成 {len(to_generate)} 个章节...")
+    print(f"\n即将生成 {len(to_generate)} 个章节... (Ctrl+C 可中断)")
     for idx in to_generate:
+        # 中断检查
+        if is_interrupted():
+            print(f"\n⏸ 章节生成已中断，已完成的部分已保存。")
+            reset_interrupted()
+            input("\n按回车返回...")
+            return state
+
         print(f"\n{'─' * 50}")
         print(f"  生成第 {idx+1}/{chapter_count} 章...")
 
-        # 临时设置待生成的章节
-        temp_state = dict(state)
-        temp_state["chapter_index"] = idx
-        temp_state["chapter_count"] = chapter_count
+        try:
+            # 临时设置待生成的章节
+            temp_state = dict(state)
+            temp_state["chapter_index"] = idx
+            temp_state["chapter_count"] = chapter_count
 
-        result = run_chapter_agent(temp_state, llm)
-        new_chapters = result.get("chapters", [])
-        if new_chapters:
-            for ch in new_chapters:
-                if ch["index"] == idx:
-                    # 保存章节
-                    save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""))
-                    # 更新 state
-                    old_chapters = state.get("chapters", [])
-                    updated = [c for c in old_chapters if c["index"] != idx]
-                    updated.append(ch)
-                    state["chapters"] = updated
-                    print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» {len(ch.get('content',''))} 字")
-                    break
+            result = run_chapter_agent(temp_state, llm)
+            new_chapters = result.get("chapters", [])
+            if new_chapters:
+                for ch in new_chapters:
+                    if ch["index"] == idx:
+                        # 保存章节
+                        save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""))
+                        # 更新 state
+                        old_chapters = state.get("chapters", [])
+                        updated = [c for c in old_chapters if c["index"] != idx]
+                        updated.append(ch)
+                        state["chapters"] = updated
+                        print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» {len(ch.get('content',''))} 字")
+                        break
+        except KeyboardInterrupt:
+            print(f"\n⏸ 第{idx+1}章生成已中断，已完成的部分已保存。")
+            reset_interrupted()
+            input("\n按回车返回...")
+            return state
 
-    print(f"\n章节生成完成！")
+    if not is_interrupted():
+        print(f"\n章节生成完成！")
     input("\n按回车返回...")
     return state
 
@@ -376,7 +406,8 @@ def project_menu(project_dir: str, project_name: str):
 
         elif choice == "7":
             # 一键全流程
-            print("\n开始全流程生成...\n")
+            print("\n开始全流程生成... (Ctrl+C 可中断任意步骤)\n")
+            reset_interrupted()
             from agents.worldbuilding_agent import run_worldbuilding_agent
             from agents.outline_agent import run_outline_agent
             from agents.volume_outline_agent import run_volume_outline_agent
@@ -389,6 +420,8 @@ def project_menu(project_dir: str, project_name: str):
                 ("细纲", run_detailed_outline_agent, ["detailed_outline", "chapter_count"]),
             ]
             for name, agent_fn, keys in steps:
+                if check_interrupt(name):
+                    break
                 print(f"  [{name}] 生成中...")
                 try:
                     r = agent_fn(state, llm)
@@ -397,11 +430,20 @@ def project_menu(project_dir: str, project_name: str):
                             state[k] = r[k]
                             save_component(project_dir, k, r[k])
                     print(f"  ✓ {name} 完成")
+                except KeyboardInterrupt:
+                    print(f"  ⏸ {name} 已中断，已完成的步骤已保存。")
+                    reset_interrupted()
+                    break
                 except Exception as e:
                     print(f"  ✗ {name} 失败: {e}")
-            # 生成章节
-            state = generate_chapters_interactive(project_dir, state, llm)
-            print("\n全流程完成！")
+
+            if not is_interrupted():
+                # 生成章节
+                state = generate_chapters_interactive(project_dir, state, llm)
+            else:
+                reset_interrupted()
+
+            print("\n流程结束（已完成的部分已保存）。")
             input("\n按回车返回...")
 
         elif choice == "8":
@@ -487,7 +529,8 @@ def main_menu():
                 continue
 
             print(f"需求: {story[:80]}")
-            print("\n开始全流程生成...（该模式无交互）\n")
+            print("\n开始全流程生成... (Ctrl+C 可中断)\n")
+            reset_interrupted()
 
             from graph import build_novel_graph
             llm = create_llm()
@@ -497,7 +540,14 @@ def main_menu():
                 init_logger(story)
                 result = graph.invoke({}, config)
                 output_dir = result.get("output_dir", "")
-                print(f"\n✓ 批处理完成！输出: {output_dir}")
+                if is_interrupted():
+                    print(f"\n⏸ 批处理已中断，已生成的内容已保存至: {output_dir}")
+                    reset_interrupted()
+                else:
+                    print(f"\n✓ 批处理完成！输出: {output_dir}")
+            except KeyboardInterrupt:
+                print(f"\n⏸ 批处理已被用户中断")
+                reset_interrupted()
             except Exception as e:
                 print(f"\n✗ 错误: {e}")
                 import traceback
