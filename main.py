@@ -1,16 +1,16 @@
 """
 小说生成 Agent - 主入口
 
-基于 LangGraph + ReAct + Reflection 模式的小说生成系统。
+基于 LangGraph + ReAct 模式的小说生成系统（简化版，无 Reflection）。
 
 工作流：
 1. 从 input.txt 读取用户故事需求
-2. ReAct 模式生成大纲 → Reflection 审查修订（最多2轮）
-3. ReAct 模式生成细纲 → Reflection 审查修订（最多2轮）
+2. ReAct 模式生成大纲
+3. ReAct 模式生成细纲
 4. 模型自动决定章节数量（3-8章）
-5. 逐章生成（每章含 ReAct 思考和 Reflection 审查）
+5. 逐章生成（ReAct 模式，每章带思考）
 6. 拼接完整小说
-7. 分层级保存到 output/ 目录（含完整中文执行日志）
+7. 保存到 output/YYYYMMDD_HHMMSS/ 目录
 
 API 配置：使用 DeepSeek API（OpenAI 兼容格式）
 """
@@ -50,7 +50,7 @@ def create_llm() -> ChatOpenAI:
 def main():
     """主函数：执行小说生成流水线"""
     print("=" * 60)
-    print("  小说生成 Agent - 基于 ReAct + Reflection")
+    print("  小说生成 Agent - 基于 ReAct (简化版)")
     print("  LangGraph + DeepSeek API")
     print("=" * 60)
     print()
@@ -71,10 +71,10 @@ def main():
     print(f"[输入] 用户需求: {user_story}")
     print()
 
-    # 2. 初始化日志系统
-    init_logger(user_story, 10000)
+    # 2. 初始化日志
+    init_logger(user_story)
     logger = get_logger()
-    print("[日志] 中文执行日志系统已初始化")
+    print("[日志] 日志系统已初始化")
 
     # 3. 创建 LLM
     print("[LLM] 初始化 DeepSeek API...")
@@ -83,11 +83,10 @@ def main():
     print(f"  地址: {OPENAI_BASE_URL}")
     print()
 
-    # 4. 构建并编译图
-    print("[Graph] 构建 LangGraph 状态图...")
+    # 4. 构建图
+    print("[Graph] 构建 LangGraph 状态图（简化版，8 节点）...")
     graph = build_novel_graph(llm)
-    print(f"  节点数: 11")
-    print(f"  条件路由: 大纲反思、细纲反思、章节反思")
+    print(f"  节点: read_input → outline → detailed_outline → chapter_loop → assemble → save")
     print()
 
     # 5. 执行
@@ -99,7 +98,6 @@ def main():
     initial_state = {}
 
     try:
-        # 使用 invoke 执行完整流水线，返回最终状态
         config = {"configurable": {"thread_id": "novel-gen-1"}, "recursion_limit": 100}
         final_state = graph.invoke(initial_state, config)
 
@@ -107,7 +105,7 @@ def main():
         print("[完成] 小说生成流水线执行完毕!")
         print()
 
-        # 6. 显示结果汇总
+        # 6. 结果汇总
         print("=" * 60)
         print("  生成结果汇总")
         print("=" * 60)
@@ -121,33 +119,21 @@ def main():
         print(f"  细纲字数     : {len(final_state.get('detailed_outline', ''))} 字")
         print(f"  章节数量     : {chapter_count} 章")
         print(f"  小说总字数   : {total_chars} 字")
-        print(f"  大纲审查     : {'通过' if final_state.get('outline_approved') else '已达最大重试'}")
-        print(f"  细纲审查     : {'通过' if final_state.get('detailed_outline_approved') else '已达最大重试'}")
         print()
-        print(f"  [输出] 目录     : {output_dir}")
         if output_dir:
-            print(f"  [文件] 执行日志 : {output_dir}/00_执行日志.txt")
-            print(f"  [文件] 大纲     : {output_dir}/01_大纲.txt")
-            print(f"  [文件] 细纲     : {output_dir}/02_细纲.txt")
+            print(f"  [输出] {output_dir}")
+            print(f"    ├── 00_执行日志.txt")
+            print(f"    ├── 01_大纲.txt")
+            print(f"    ├── 02_细纲.txt")
             for i in range(chapter_count):
-                print(f"  [文件] 第{i+1}章   : {output_dir}/03_第{i+1:02d}章_*.txt")
-            print(f"  [文件] 完整小说 : {output_dir}/04_完整小说.txt")
+                print(f"    ├── 03_第{i+1:02d}章_*.txt")
+            print(f"    └── 04_完整小说.txt")
         print("=" * 60)
 
     except Exception as e:
         print(f"\n[异常] 执行过程中出现错误: {e}")
         import traceback
         traceback.print_exc()
-
-        # 即使出错也尝试写入日志
-        output_dir = os.path.join(os.path.dirname(__file__), "output", "error_log")
-        os.makedirs(output_dir, exist_ok=True)
-        log_path = os.path.join(output_dir, "00_执行日志_异常中断.txt")
-        try:
-            logger.write_to_file(log_path)
-            print(f"[日志] 执行日志已保存到 {log_path}")
-        except Exception:
-            pass
         sys.exit(1)
 
 
