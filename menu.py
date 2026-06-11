@@ -263,7 +263,8 @@ def generate_chapters_interactive(project_dir, state, llm):
                       "✓" if passed else f"✗ 退回重写({review_round+1}/3)")
 
                 if passed or review_round >= 2:
-                    # 通过或已达最大轮次
+                    # 通过或已达最大轮次 → 保存并清理反馈
+                    state.pop("review_feedback", None)
                     for ch in new_chapters:
                         if ch["index"] == idx:
                             vol = ch.get("volume", 1)
