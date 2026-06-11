@@ -1,0 +1,28 @@
+"""
+API 配置文件
+
+使用 DeepSeek API（OpenAI 兼容格式）
+"""
+
+import os
+from langchain_openai import ChatOpenAI
+
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "deepseek-v4-flash")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com")
+
+
+def create_llm() -> ChatOpenAI:
+    """创建并配置 LLM 实例"""
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("请设置环境变量 OPENAI_API_KEY")
+    return ChatOpenAI(
+        model=OPENAI_MODEL,
+        api_key=api_key,
+        base_url=OPENAI_BASE_URL,
+        temperature=0.8,
+        max_tokens=4096,
+        timeout=120,
+        max_retries=2,
+    )

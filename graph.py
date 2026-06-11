@@ -1,18 +1,11 @@
 """
-LangGraph StateGraph 构建和路由逻辑
+LangGraph 状态图 — 六层架构
 
-（已简化：移除所有 Reflection 节点和条件路由）
+L1 输入层  → L2 规划层 → L3 分发层 → L4 Agents层 → L5 Replan层 → L6 输出层
+                                            ↑                    │
+                                            └──── 未完成循环 ─────┘
 
-图结构（8个节点，1个条件路由）：
-START
-  → read_input
-  → generate_outline
-  → generate_detailed_outline
-  → decide_chapter_count
-  → generate_chapter → advance_chapter（循环直到所有章节完成）
-  → assemble_novel
-  → save_output
-  → END
+9 节点 + 2 条件路由
 """
 
 from functools import partial
@@ -21,35 +14,58 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 
 from state import NovelState
-from nodes import (
-    read_input,
-    generate_outline,
-    generate_detailed_outline,
-    decide_chapter_count,
-    generate_chapter,
-    advance_chapter,
-    assemble_novel,
-    save_output,
+
+# L1-L6 层
+from layers import (
+    input_layer,
+    planning_layer,
+    distribution_layer,
+    replan_layer,
+    output_layer,
+)
+
+# L4 Agents
+from agents import (
+    run_worldbuilding_agent,
+    run_outline_agent,
+    run_detailed_outline_agent,
+    run_chapter_agent,
 )
 
 
 # ============================================================
-# 条件路由：章节循环
+# 条件路由函数
 # ============================================================
 
-def route_after_advance(
+def route_after_distribution(
     state: NovelState
-) -> Literal["generate_chapter", "assemble_novel"]:
-    """advance_chapter 后的路由：
-    - 还有未生成的章节 → 回到 generate_chapter
-    - 所有章节完成 → 进入 assemble_novel
-    """
-    idx = state.get("chapter_index", 0)
-    chapter_count = state.get("chapter_count", 5)
+) -> Literal["worldbuilding_agent", "outline_agent", "detailed_outline_agent", "chapter_agent"]:
+    """L3 分发层后：根据当前 pending plan 的类型路由到对应 Agent"""
+    plans = state.get("plans", [])
+    for p in plans:
+        if p.get("status") == "pending":
+            plan_type = p.get("type", "")
+            if plan_type == "worldbuilding":
+                return "worldbuilding_agent"
+            elif plan_type == "outline":
+                return "outline_agent"
+            elif plan_type == "detailed_outline":
+                return "detailed_outline_agent"
+            elif plan_type == "chapter":
+                return "chapter_agent"
+    # 兜底：没有 pending plan 就走 output
+    return "chapter_agent"
 
-    if idx < chapter_count:
-        return "generate_chapter"
-    return "assemble_novel"
+
+def route_after_replan(
+    state: NovelState
+) -> Literal["distribution_layer", "output_layer"]:
+    """L5 Replan层后：判断是否还有未完成的 plan"""
+    plans = state.get("plans", [])
+    all_done = all(p.get("status") == "done" for p in plans)
+    if all_done:
+        return "output_layer"
+    return "distribution_layer"
 
 
 # ============================================================
@@ -57,40 +73,69 @@ def route_after_advance(
 # ============================================================
 
 def build_novel_graph(llm):
-    """构建并编译小说生成 Agent 的 LangGraph 状态图（简化版）"""
+    """构建六层架构的 LangGraph 状态图
 
+    Args:
+        llm: ChatOpenAI 实例
+    """
     builder = StateGraph(NovelState)
 
-    # ---- 添加节点 ----
-    builder.add_node("read_input", read_input)
-    builder.add_node("generate_outline", partial(generate_outline, llm=llm))
-    builder.add_node("generate_detailed_outline", partial(generate_detailed_outline, llm=llm))
-    builder.add_node("decide_chapter_count", partial(decide_chapter_count, llm=llm))
-    builder.add_node("generate_chapter", partial(generate_chapter, llm=llm))
-    builder.add_node("advance_chapter", advance_chapter)
-    builder.add_node("assemble_novel", assemble_novel)
-    builder.add_node("save_output", save_output)
+    # ---- L1-L6 层节点 ----
+    builder.add_node("input_layer", input_layer)
+    builder.add_node("planning_layer", partial(planning_layer, llm=llm))
+    builder.add_node("distribution_layer", distribution_layer)
+    builder.add_node("replan_layer", replan_layer)
+    builder.add_node("output_layer", output_layer)
 
-    # ---- 边 ----
-    builder.add_edge(START, "read_input")
-    builder.add_edge("read_input", "generate_outline")
-    builder.add_edge("generate_outline", "generate_detailed_outline")
-    builder.add_edge("generate_detailed_outline", "decide_chapter_count")
-    builder.add_edge("decide_chapter_count", "generate_chapter")
-    builder.add_edge("generate_chapter", "advance_chapter")
+    # ---- L4 Agent 节点（各有自己的工具） ----
+    builder.add_node("worldbuilding_agent", partial(run_worldbuilding_agent, llm=llm))
+    builder.add_node("outline_agent", partial(run_outline_agent, llm=llm))
+    builder.add_node("detailed_outline_agent", partial(run_detailed_outline_agent, llm=llm))
+    builder.add_node("chapter_agent", partial(run_chapter_agent, llm=llm))
 
-    # 唯一条件路由：章节循环
+    # ========================================================
+    # 边：六层架构流水线
+    # ========================================================
+
+    # L1: START → input_layer
+    builder.add_edge(START, "input_layer")
+
+    # L1 → L2: input_layer → planning_layer
+    builder.add_edge("input_layer", "planning_layer")
+
+    # L2 → L3: planning_layer → distribution_layer
+    builder.add_edge("planning_layer", "distribution_layer")
+
+    # L3 → L4: distribution_layer → 条件路由到对应 Agent
     builder.add_conditional_edges(
-        "advance_chapter",
-        route_after_advance,
+        "distribution_layer",
+        route_after_distribution,
         {
-            "generate_chapter": "generate_chapter",
-            "assemble_novel": "assemble_novel",
+            "worldbuilding_agent": "worldbuilding_agent",
+            "outline_agent": "outline_agent",
+            "detailed_outline_agent": "detailed_outline_agent",
+            "chapter_agent": "chapter_agent",
         }
     )
 
-    builder.add_edge("assemble_novel", "save_output")
-    builder.add_edge("save_output", END)
+    # L4 → L5: 所有 Agent → replan_layer
+    builder.add_edge("worldbuilding_agent", "replan_layer")
+    builder.add_edge("outline_agent", "replan_layer")
+    builder.add_edge("detailed_outline_agent", "replan_layer")
+    builder.add_edge("chapter_agent", "replan_layer")
+
+    # L5 → L3 (循环) 或 L6 (完成)
+    builder.add_conditional_edges(
+        "replan_layer",
+        route_after_replan,
+        {
+            "distribution_layer": "distribution_layer",
+            "output_layer": "output_layer",
+        }
+    )
+
+    # L6 → END
+    builder.add_edge("output_layer", END)
 
     # 编译
     checkpointer = MemorySaver()
