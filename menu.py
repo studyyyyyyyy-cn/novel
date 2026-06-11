@@ -190,10 +190,26 @@ def edit_characters(project_dir, state, llm):
 
 def generate_chapters_interactive(project_dir, state, llm):
     from agents.chapter_agent import run_chapter_agent
+    from outline_parser import parse_chapter_plan
+
     _print_header("章节生成")
-    chapter_count = state.get("chapter_count", 8)
+
+    # === 解析章纲计划（权威来源） ===
+    volume_outline = state.get("volume_outline", "")
+    detailed_outline = state.get("detailed_outline", "")
+    chapter_plan = parse_chapter_plan(volume_outline, detailed_outline,
+                                       state.get("chapter_count", 5))
+    state["chapter_plan"] = chapter_plan  # 存入state供agent使用
+    chapter_count = len(chapter_plan)
+    state["chapter_count"] = chapter_count  # 同步修正
+
     chapters = state.get("chapters", [])
     existing_indices = {c["index"] for c in chapters}
+
+    # 打印章纲概览
+    print(f"\n  章纲计划 ({chapter_count}章):")
+    for p in chapter_plan:
+        print(f"    第{p['index']+1}章 {p.get('title_hint','')} [{p.get('volume_name','卷?')}]")
 
     print(f"\n规划章节数: {chapter_count}  已有: {len(chapters)} 章")
     print(f"{'─' * 50}")

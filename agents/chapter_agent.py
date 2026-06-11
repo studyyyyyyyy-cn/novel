@@ -19,7 +19,21 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
         if p.get("type") == "chapter" and p.get("status") == "pending":
             chapter_idx = p.get("chapter_index", chapter_idx); break
 
-    chapter_count = state.get("chapter_count", 8)
+    # === 从章纲计划取本章信息（权威来源） ===
+    chapter_plan = state.get("chapter_plan", [])
+    chapter_count = len(chapter_plan) if chapter_plan else state.get("chapter_count", 5)
+
+    # 取本章的规划
+    my_plan = {}
+    for p in chapter_plan:
+        if p["index"] == chapter_idx:
+            my_plan = p; break
+
+    plan_text = my_plan.get("plan_text", "")
+    title_hint = my_plan.get("title_hint", "")
+    volume_num = my_plan.get("volume", 1)
+    volume_name = my_plan.get("volume_name", f"卷{volume_num}")
+
     detailed_outline = state.get("detailed_outline", "")
     world_setting = state.get("world_setting", "")
     outline = state.get("outline", "")
@@ -33,17 +47,21 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
         prev = [c for c in chapters if c.get("index") == chapter_idx - 1]
         if prev: prev_content = prev[-1].get("content", "")[-400:]
 
-    system = SystemMessage(content=f"""你是专业小说作家。创作第{chapter_idx+1}章(共{chapter_count}章)。
+    # 构建严格约束的提示词
+    title_line = f"（建议标题：{title_hint}）" if title_hint and title_hint != f"第{chapter_idx+1}章" else ""
+    plan_block = f"\n【本章细纲规划 — 必须严格遵循】\n{plan_text}\n" if plan_text else ""
+
+    system = SystemMessage(content=f"""你是专业小说作家。创作第{chapter_idx+1}章(共{chapter_count}章)，属于{volume_name}。
+{title_line}
 
 使用 ChapterTool:
 - thinking: 简要思考(1-2句)
-- chapter_title: 标题
+- chapter_title: 章节标题
 - chapter_content: 正文，3000字左右，文笔流畅
 
 【世界观】{world_setting[:300]}
 【大纲】{outline[:300]}
-【人物】{chars_summary}
-【细纲】{detailed_outline[:1000]}
+【人物】{chars_summary}{plan_block}
 用户需求: {state['user_story']}""")
 
     messages = [system]
@@ -78,20 +96,9 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
             if attempt < 2:
                 messages.append(HumanMessage(content="上一轮内容为空或过短，请重新生成完整章节，3000字左右。"))
 
-    volume_num = _infer_volume(chapter_idx, state.get("volume_outline", ""),
-                               state.get("chapter_count", 8))
     updated = [c for c in chapters if c.get("index") != chapter_idx]
     updated.append({"index": chapter_idx, "volume": volume_num,
                     "title": chapter_title, "content": chapter_content})
 
-    logger.log("章节Agent", f"完成: 《{chapter_title}》{len(chapter_content)}字 (卷{volume_num})")
+    logger.log("章节Agent", f"完成: 《{chapter_title}》{len(chapter_content)}字 ({volume_name})")
     return {"chapters": updated, "current_step": "chapter_agent"}
-
-
-def _infer_volume(chapter_idx, volume_outline, chapter_count):
-    if not volume_outline: return 1
-    import re
-    vol_count = len(re.findall(r'第[一二三四五六七八九十\d]+卷|卷[一二三四五六七八九十\d]+', volume_outline))
-    if vol_count < 2: return 1
-    per_vol = max(1, chapter_count // vol_count)
-    return min(vol_count, (chapter_idx // per_vol) + 1)

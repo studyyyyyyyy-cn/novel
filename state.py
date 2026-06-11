@@ -44,7 +44,8 @@ class NovelState(TypedDict, total=False):
 
     # 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline)
     chapter_count: int
-    chapters: List[dict]          # [{"index":0, "volume":1, "title":"", "content":""}]
+    chapter_plan: List[dict]       # 解析后的章纲 [{"index":0,"title_hint":"","volume":1,"plan_text":""}]
+    chapters: List[dict]           # [{"index":0, "volume":1, "title":"", "content":""}]
 
     # === 审查 ===
     review_feedback: str  # 审查未通过时的改进指令
