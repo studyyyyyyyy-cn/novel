@@ -44,7 +44,7 @@ def run_detailed_outline_agent(state: NovelState, llm: ChatOpenAI) -> dict:
 请使用你的【DetailedOutlineTool】工具展开细纲。
 
 每章需包含：章节标题/核心事件/人物发展/情感推进。
-每章目标字数：2000字。
+每章目标字数：3000字。
 
 参考：
 【世界观】{world_setting[:800]}
