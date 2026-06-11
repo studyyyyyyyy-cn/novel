@@ -324,91 +324,105 @@ def generate_chapters_interactive(project_dir, state, llm):
                 print(f"  {'─'*45}")
 
                 # === 用户快速决定 ===
-                print(f"\n  1 — ✓ 满意，保存并继续")
-                print(f"  2 — 🔍 审查评分 (6维度详细评审)")
-                print(f"  3 — ✏️ 直接重写 (输入简短修改意见)")
-                if review_round > 0:
-                    print(f"  4 — ↩ 撤回上一版")
-                print(f"  0 — ⏭ 跳过不保存")
-                c = input(f"\n  👉 选择 [0-4]: ").strip()
+                while True:  # 内层菜单循环，防止卡死
+                    print(f"\n  {'─'*45}")
+                    print(f"  📌 第{idx+1}章 «{ch_title}» {ch_len}字 | 第{review_round+1}轮")
+                    print(f"  {'─'*45}")
+                    print(f"  1 — ✓ 满意，保存并继续下一章")
+                    print(f"  2 — 🔍 审查评分")
+                    print(f"  3 — ✏️ 输入修改意见后重写")
+                    if review_round > 0:
+                        print(f"  4 — ↩ 撤销本轮修改，保留上一版")
+                    print(f"  0 — ⏭ 跳过本章(不保存)")
+                    c = input(f"\n  👉 请选择: ").strip()
 
-                if c == "1":
-                    state.pop("review_feedback", None)
-                    save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
-                                 current_ch.get("volume", 1))
-                    print(f"  ✅ 第{idx+1}章已保存")
-                    break
-
-                elif c == "2":
-                    # === 详细审查 ===
-                    print(f"\n  🔍 正在审查...")
-                    try:
-                        review_result = run_review_agent(state, llm)
-                    except Exception as e:
-                        print(f"  ⚠ 审查失败: {e}")
-                        review_result = {"review_avg_score": 0, "review_scores": {},
-                                         "review_comment": str(e), "review_feedback": ""}
-
-                    scores = review_result.get("review_scores", {})
-                    avg = review_result.get("review_avg_score", 0)
-                    feedback = review_result.get("review_feedback", "")
-                    comment = review_result.get("review_comment", "")
-
-                    s = scores
-                    print(f"\n  {'='*50}")
-                    print(f"  🔍 审查结果")
-                    print(f"  {'='*50}")
-                    for i, (key, label) in enumerate([
-                        ("hook", "一、钩子-过程-落点"), ("info", "二、信息增量与效率"),
-                        ("emotion", "三、情绪曲线与爽感"), ("structure", "四、微戏剧结构"),
-                        ("detail", "五、细节与文笔"), ("consistency", "六、一致性与人工率"),
-                    ]):
-                        bar = "█" * s.get(key, 0) + "░" * (10 - s.get(key, 0))
-                        print(f"  {label:20s} [{bar}] {s.get(key,0)}/10")
-                    print(f"  {'─'*50}")
-                    tag = "✓ 达标" if avg >= 8 else "✗ 未达标"
-                    print(f"  平均分: {avg:.1f}  {tag}")
-                    if comment:
-                        print(f"\n  📝 {comment[:300]}")
-                    if feedback:
-                        print(f"\n  💡 建议:\n{feedback[:400]}")
-
-                    # 审查后决定
-                    print(f"\n  审查后决定:")
-                    print(f"  1 — 接受保存  2 — 按建议重写  3 — 修改建议后重写  0 — 跳过")
-                    c2 = input(f"  👉 选择: ").strip()
-
-                    if c2 == "1":
+                    if c == "1":
+                        state.pop("review_feedback", None)
                         save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
                                      current_ch.get("volume", 1))
-                        print(f"  ✅ 已保存"); break
-                    elif c2 == "3" and feedback:
-                        print(f"\n  📝 编辑建议 (空行结束，回车=不改):")
-                        edited = _input_multiline()
-                        state["review_feedback"] = edited if edited.strip() else feedback
-                        print(f"  🔄 重写中...")
-                    elif c2 == "2":
-                        state["review_feedback"] = feedback or "请全面提升本章质量。"
-                        print(f"  🔄 重写中...")
-                    else:
-                        print(f"  ⏭ 跳过"); break
+                        print(f"  ✅ 第{idx+1}章已保存")
+                        break  # 跳出内层菜单
 
-                elif c == "3":
-                    # 直接输入修改意见重写
-                    note = input(f"  ✏️ 修改意见 (一句话): ").strip()
-                    state["review_feedback"] = note or "请换一种写法，避免与上一版雷同。"
-                    print(f"  🔄 重写中...")
+                    elif c == "2":
+                        # === 审查 ===
+                        print(f"\n  🔍 正在审查...")
+                        try:
+                            review_result = run_review_agent(state, llm)
+                        except Exception as e:
+                            print(f"  ⚠ 审查异常: {e}")
+                            review_result = {"review_avg_score": 0, "review_scores": {},
+                                             "review_comment": f"审查失败: {e}", "review_feedback": ""}
 
-                elif c == "4" and review_round > 0:
-                    # 撤回：不做任何修改，回到上一轮状态
-                    state.pop("review_feedback", None)
-                    print(f"  ↩ 已撤销本轮修改")
-                    break
+                        scores = review_result.get("review_scores", {})
+                        avg = review_result.get("review_avg_score", 0)
+                        feedback = review_result.get("review_feedback", "")
+                        comment = review_result.get("review_comment", "")
 
-                else:  # "0"
-                    state.pop("review_feedback", None)
-                    print(f"  ⏭ 跳过本章")
-                    break
+                        # 打印评分
+                        s = scores
+                        print(f"\n  {'='*50}")
+                        print(f"  🔍 审查结果")
+                        print(f"  {'='*50}")
+                        for key, label in [("hook","一、钩子-过程-落点"),("info","二、信息增量与效率"),
+                                           ("emotion","三、情绪曲线与爽感"),("structure","四、微戏剧结构"),
+                                           ("detail","五、细节与文笔"),("consistency","六、一致性与人工率")]:
+                            v = s.get(key, 0)
+                            bar = "█" * max(v,1) + "░" * (10 - max(v,1))
+                            print(f"  {label:20s} [{bar}] {v}/10")
+                        print(f"  {'─'*50}")
+                        print(f"  平均分: {avg:.1f}  {'✓ 达标' if avg >= 8 else '✗ 未达标'}")
+                        if comment: print(f"  📝 {comment[:300]}")
+                        if feedback: print(f"  💡 建议:\n{feedback[:500]}")
+
+                        # 审查后子菜单（也循环直到有效选择）
+                        while True:
+                            print(f"\n  审查后操作:")
+                            print(f"  A — 接受保存  R — 按AI建议重写")
+                            if feedback:
+                                print(f"  E — 修改建议后重写")
+                            print(f"  B — 返回上级菜单(不改动)")
+                            c2 = input(f"  👉 选择 [A/R{'/E' if feedback else ''}/B]: ").strip().upper()
+
+                            if c2 == "A":
+                                save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
+                                             current_ch.get("volume", 1))
+                                print(f"  ✅ 已保存"); break  # 跳出审查子菜单
+                            elif c2 == "R":
+                                state["review_feedback"] = feedback or "请全面提升本章质量，增强可读性和文学性。"
+                                state.pop("review_feedback", None)  # 先清再设
+                                state["review_feedback"] = feedback or "请全面提升本章质量，增强可读性和文学性。"
+                                print(f"  🔄 将使用AI建议重新生成...")
+                                break  # 跳出审查子菜单，进入外层重写循环
+                            elif c2 == "E" and feedback:
+                                edited = _input_multiline("输入修改后的建议 (空行结束，回车=保留原建议): ")
+                                state["review_feedback"] = edited.strip() or feedback
+                                print(f"  🔄 将使用修改后的建议重新生成...")
+                                break
+                            elif c2 == "B":
+                                print(f"  ↩ 返回")
+                                break  # 回到上一级菜单（不改变任何状态）
+                            else:
+                                print(f"  ⚠ 无效选择，请重新输入")
+                        # 审查子菜单结束 → 决定去向
+                        if c2 == "A":
+                            c = "1_done"  # 触发外层保存逻辑
+                        elif c2 in ("R", "E"):
+                            pass  # 保持c不变，外层继续循环重写
+                        else:  # B
+                            continue  # 回到主菜单
+
+                # 内层菜单结束 → 判断去向
+                if c in ("1", "1_done"):
+                    if c != "1_done":  # 直接选1的需要保存
+                        state.pop("review_feedback", None)
+                        save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
+                                     current_ch.get("volume", 1))
+                    print(f"  ✅ 第{idx+1}章已保存，继续下一章")
+                    c = "done"  # 标记完成
+                    break  # 跳出 review_round 循环
+                elif c in ("4", "0"):
+                    break  # 跳出 review_round 循环（撤回/跳过）
+                # c == "2" (重写) 或 c == "3" (直接重写) → 继续 review_round 循环
 
             except KeyboardInterrupt:
                 print(f"\n⏸ 第{idx+1}章已中断"); reset_interrupted()
