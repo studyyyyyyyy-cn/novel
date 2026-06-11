@@ -64,7 +64,7 @@ def create_project(project_name: str, user_story: str = "") -> str:
     meta = {
         "project_name": name, "user_story": user_story,
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "target_word_count": 10000,
+        "target_word_count": 0,
     }
     with open(os.path.join(project_dir, "project.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
@@ -207,7 +207,7 @@ def save_all(state: dict):
         with open(meta_path, "r", encoding="utf-8") as f:
             meta = json.load(f)
     meta["user_story"] = state.get("user_story", meta.get("user_story", ""))
-    meta["target_word_count"] = state.get("target_word_count", meta.get("target_word_count", 10000))
+    meta["target_word_count"] = state.get("target_word_count", meta.get("target_word_count", 0))
     meta["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)

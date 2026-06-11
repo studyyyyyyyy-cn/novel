@@ -32,8 +32,6 @@ def run_detailed_outline_agent(state: NovelState, llm: ChatOpenAI) -> dict:
     world_setting = state.get("world_setting", "")
     volume_outline = state.get("volume_outline", "")
     cards = state.get("character_cards", [])
-    target_words = state.get("target_word_count", 10000)
-
     chars_summary = "\n".join(
         f"- {c.get('identity','')}_{c.get('name','')}" for c in cards
     )
@@ -45,13 +43,14 @@ def run_detailed_outline_agent(state: NovelState, llm: ChatOpenAI) -> dict:
 
 请使用你的【DetailedOutlineTool】工具展开细纲。
 
-每章需包含：章节标题/核心事件/人物发展/情感推进/预估字数。
+每章需包含：章节标题/核心事件/人物发展/情感推进。
+每章目标字数：3000-4000字。
 
 参考：
 【世界观】{world_setting[:800]}
 【人物】{chars_summary}
 【卷纲】{volume_outline[:1500]}
-目标总字数: {target_words}。用户需求：{user_story}""")
+用户需求：{user_story}""")
 
     r1 = _safe_invoke(llm, DetailedOutlineTool,
                       [system, HumanMessage(content="请展开细纲。")], "细纲Agent")

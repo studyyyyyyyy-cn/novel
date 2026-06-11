@@ -3,32 +3,20 @@ L4 章节生成 Agent
 
 依赖: detailed_outline + character_cards + world_setting + outline
 工具: ChapterTool
-输出: 按卷分文件夹保存
+输出: 每章3-4千字，按卷分文件夹保存
 """
-from langchain_openai import ChatOpenAI
+
 from langchain_core.messages import SystemMessage, HumanMessage
 from state import NovelState
 from tools.schemas import ChapterTool
+from config import create_chapter_llm
 from logger import get_logger
 
-_structured_output_supported = True
 
-
-def _safe_invoke(llm, schema, messages, agent_name):
-    global _structured_output_supported
-    if _structured_output_supported:
-        try:
-            return llm.with_structured_output(schema).invoke(messages)
-        except Exception:
-            _structured_output_supported = False
-            get_logger().log(agent_name, "结构化输出不支持，降级")
-    response = llm.invoke(messages)
-    return response.content if hasattr(response, "content") else str(response)
-
-
-def run_chapter_agent(state: NovelState, llm: ChatOpenAI) -> dict:
-    """章节Agent: 根据细纲+人物+世界观+大纲生成章节"""
+def run_chapter_agent(state: NovelState, llm=None) -> dict:
+    """章节Agent: 每章生成3-4千字正文。llm参数保留兼容性，内部使用大token LLM。"""
     logger = get_logger()
+    chapter_llm = create_chapter_llm()
 
     # 章节索引
     plans = state.get("plans", [])
@@ -50,56 +38,70 @@ def run_chapter_agent(state: NovelState, llm: ChatOpenAI) -> dict:
         f"- {c.get('identity','')}_{c.get('name','')}" for c in cards
     )
 
-    # 前一章内容
+    # 前一章结尾
     prev_content = ""
     if chapter_idx > 0 and chapters:
         prev = [c for c in chapters if c.get("index") == chapter_idx - 1]
         if prev:
-            prev_content = prev[-1].get("content", "")
+            prev_content = prev[-1].get("content", "")[-500:]
 
-    words_per_chapter = max(500, state.get("target_word_count", 10000) // max(chapter_count, 1))
+    logger.log("章节Agent", f"第{chapter_idx+1}/{chapter_count}章 生成中...")
 
-    logger.log("章节Agent", f"生成第{chapter_idx+1}/{chapter_count}章...")
+    system = SystemMessage(content=f"""你是专业小说作家。创作第{chapter_idx+1}章(共{chapter_count}章)。
 
-    system = SystemMessage(content=f"""你是专业小说作家，创作第{chapter_idx+1}章(共{chapter_count}章)。
-
-请使用【ChapterTool】:
-1. thinking: 核心事件/前章衔接/人物发展/情感推进
-2. chapter_title: 吸引人的标题
-3. chapter_content: 完整正文
-
-要求: ~{words_per_chapter}字，文笔流畅，推动主线和情感线，完整起承转合。
+使用 ChapterTool 工具:
+- thinking: 简要思考本章核心事件(1-2句话即可)
+- chapter_title: 章节标题
+- chapter_content: 完整正文，**3000-4000字**，文笔流畅，推动主线和情感线
 
 参考:
-【世界观】{world_setting[:600]}
-【大纲】{outline[:600]}
+【世界观】{world_setting[:400]}
+【大纲】{outline[:400]}
 【人物】{chars_summary}
-【细纲】{detailed_outline[:1500]}
+【细纲(本章规划)】{detailed_outline[:1200]}
 用户需求: {user_story}""")
 
     messages = [system]
     if prev_content:
-        messages.append(HumanMessage(content=f"【上一章结尾】\n...{prev_content[-600:]}"))
-    messages.append(HumanMessage(content=f"请撰写第{chapter_idx+1}章。"))
+        messages.append(HumanMessage(content=f"【上一章结尾】\n...{prev_content}"))
+    messages.append(HumanMessage(content=f"撰写第{chapter_idx+1}章，3000-4000字。"))
 
-    result = _safe_invoke(llm, ChapterTool, messages, "章节Agent")
-    if isinstance(result, ChapterTool):
-        chapter_title = result.chapter_title
-        chapter_content = result.chapter_content
-    else:
-        text = str(result)
-        chapter_title = f"第{chapter_idx+1}章"
-        chapter_content = text
+    # 生成 + 空内容重试（最多3次）
+    chapter_title = f"第{chapter_idx+1}章"
+    chapter_content = ""
 
-    # 推断当前章节所属卷号
-    volume_num = _infer_volume(chapter_idx, state.get("volume_outline", ""))
+    for attempt in range(3):
+        try:
+            structured_llm = chapter_llm.with_structured_output(ChapterTool)
+            result = structured_llm.invoke(messages)
+        except Exception:
+            # 降级: 普通调用
+            response = chapter_llm.invoke(messages)
+            text = response.content if hasattr(response, "content") else str(response)
+            chapter_content = text
+            chapter_title = f"第{chapter_idx+1}章"
+        else:
+            if isinstance(result, ChapterTool):
+                chapter_title = result.chapter_title or chapter_title
+                chapter_content = result.chapter_content or ""
+            else:
+                chapter_content = str(result)
+
+        # 检查是否有效
+        if chapter_content and len(chapter_content) >= 200:
+            break
+        else:
+            logger.log("章节Agent", f"第{chapter_idx+1}章 重试{attempt+1}/3 (当前{len(chapter_content)}字)")
+            if attempt < 2:
+                messages.append(HumanMessage(content="上一轮生成的内容为空或过短，请重新生成完整章节，3000-4000字。"))
+
+    volume_num = _infer_volume(chapter_idx, state.get("volume_outline", ""),
+                               state.get("chapter_count", 8))
 
     updated = [c for c in chapters if c.get("index") != chapter_idx]
     updated.append({
-        "index": chapter_idx,
-        "volume": volume_num,
-        "title": chapter_title,
-        "content": chapter_content,
+        "index": chapter_idx, "volume": volume_num,
+        "title": chapter_title, "content": chapter_content,
     })
 
     logger.log("章节Agent", f"完成: 《{chapter_title}》{len(chapter_content)}字 (卷{volume_num})")
@@ -107,13 +109,13 @@ def run_chapter_agent(state: NovelState, llm: ChatOpenAI) -> dict:
     return {"chapters": updated, "current_step": "chapter_agent"}
 
 
-def _infer_volume(chapter_idx: int, volume_outline: str) -> int:
-    """根据卷纲推断章节所属卷号（简单启发式）"""
+def _infer_volume(chapter_idx: int, volume_outline: str, chapter_count: int) -> int:
+    """推断章节所属卷号"""
     if not volume_outline:
         return 1
     import re
     vol_count = len(re.findall(r'第[一二三四五六七八九十\d]+卷|卷[一二三四五六七八九十\d]+', volume_outline))
     if vol_count < 2:
         return 1
-    # 按章节平均分配
-    return min(vol_count, (chapter_idx // 4) + 1)
+    per_vol = max(1, chapter_count // vol_count)
+    return min(vol_count, (chapter_idx // per_vol) + 1)

@@ -24,14 +24,14 @@ def input_layer(state: NovelState) -> dict:
 
     return {
         "user_story": user_story,
-        "target_word_count": 5000,
+        "target_word_count": 0,  # 不限制总字数
         "plans": [],
         "world_setting": "",
-        "character_profiles": "",
         "outline": "",
+        "character_cards": [],
+        "volume_outline": "",
         "detailed_outline": "",
         "chapter_count": 0,
-        "chapter_titles": [],
         "chapters": [],
         "complete_novel": "",
         "current_step": "input_layer",

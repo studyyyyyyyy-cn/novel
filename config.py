@@ -18,7 +18,7 @@ OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com")
 
 
 def create_llm() -> ChatOpenAI:
-    """创建并配置 LLM 实例"""
+    """创建标准 LLM 实例（大纲/世界观等轻量任务）"""
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         raise ValueError("请设置环境变量 OPENAI_API_KEY")
@@ -30,4 +30,20 @@ def create_llm() -> ChatOpenAI:
         max_tokens=4096,
         timeout=120,
         max_retries=2,
+    )
+
+
+def create_chapter_llm() -> ChatOpenAI:
+    """创建章节专用 LLM 实例（大输出：每章3-4千字需16K tokens）"""
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("请设置环境变量 OPENAI_API_KEY")
+    return ChatOpenAI(
+        model=OPENAI_MODEL,
+        api_key=api_key,
+        base_url=OPENAI_BASE_URL,
+        temperature=0.8,
+        max_tokens=16384,
+        timeout=300,
+        max_retries=3,
     )
