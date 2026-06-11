@@ -32,6 +32,9 @@ env/
 output/
 output1/
 
+# User projects
+projects/
+
 # OS
 .DS_Store
 Thumbs.db
