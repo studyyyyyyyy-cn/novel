@@ -28,6 +28,7 @@ from layers import (
 from agents import (
     run_worldbuilding_agent,
     run_outline_agent,
+    run_character_agent,
     run_volume_outline_agent,
     run_detailed_outline_agent,
     run_chapter_agent,
@@ -40,22 +41,17 @@ from agents import (
 
 def route_after_distribution(
     state: NovelState
-) -> Literal["worldbuilding_agent", "outline_agent", "volume_outline_agent", "detailed_outline_agent", "chapter_agent"]:
-    """L3 分发层后：根据当前 pending plan 的类型路由到对应 Agent"""
+) -> Literal["worldbuilding_agent", "outline_agent", "character_agent", "volume_outline_agent", "detailed_outline_agent", "chapter_agent"]:
     plans = state.get("plans", [])
     for p in plans:
         if p.get("status") == "pending":
-            plan_type = p.get("type", "")
-            if plan_type == "worldbuilding":
-                return "worldbuilding_agent"
-            elif plan_type == "outline":
-                return "outline_agent"
-            elif plan_type == "volume_outline":
-                return "volume_outline_agent"
-            elif plan_type == "detailed_outline":
-                return "detailed_outline_agent"
-            elif plan_type == "chapter":
-                return "chapter_agent"
+            t = p.get("type", "")
+            if t == "worldbuilding":    return "worldbuilding_agent"
+            elif t == "outline":         return "outline_agent"
+            elif t == "character":       return "character_agent"
+            elif t == "volume_outline":  return "volume_outline_agent"
+            elif t == "detailed_outline": return "detailed_outline_agent"
+            elif t == "chapter":         return "chapter_agent"
     return "chapter_agent"
 
 
@@ -92,6 +88,7 @@ def build_novel_graph(llm):
     # ---- L4 Agent 节点（各有自己的工具） ----
     builder.add_node("worldbuilding_agent", partial(run_worldbuilding_agent, llm=llm))
     builder.add_node("outline_agent", partial(run_outline_agent, llm=llm))
+    builder.add_node("character_agent", partial(run_character_agent, llm=llm))
     builder.add_node("volume_outline_agent", partial(run_volume_outline_agent, llm=llm))
     builder.add_node("detailed_outline_agent", partial(run_detailed_outline_agent, llm=llm))
     builder.add_node("chapter_agent", partial(run_chapter_agent, llm=llm))
@@ -116,6 +113,7 @@ def build_novel_graph(llm):
         {
             "worldbuilding_agent": "worldbuilding_agent",
             "outline_agent": "outline_agent",
+            "character_agent": "character_agent",
             "volume_outline_agent": "volume_outline_agent",
             "detailed_outline_agent": "detailed_outline_agent",
             "chapter_agent": "chapter_agent",
@@ -125,6 +123,7 @@ def build_novel_graph(llm):
     # L4 → L5: 所有 Agent → replan_layer
     builder.add_edge("worldbuilding_agent", "replan_layer")
     builder.add_edge("outline_agent", "replan_layer")
+    builder.add_edge("character_agent", "replan_layer")
     builder.add_edge("volume_outline_agent", "replan_layer")
     builder.add_edge("detailed_outline_agent", "replan_layer")
     builder.add_edge("chapter_agent", "replan_layer")

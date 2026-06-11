@@ -1,7 +1,5 @@
 """
 小说生成 Agent 的 State 定义
-
-六层架构 + 交互式项目模式
 """
 
 from typing import List
@@ -9,17 +7,14 @@ from typing_extensions import TypedDict
 
 
 class Plan(TypedDict):
-    """规划层产出的单个任务计划（message）"""
     id: int
-    type: str           # "worldbuilding" | "outline" | "volume_outline" | "detailed_outline" | "chapter"
-    description: str    # 任务描述
-    status: str         # "pending" | "done"
-    chapter_index: int  # 仅 chapter 类型使用
+    type: str
+    description: str
+    status: str
+    chapter_index: int
 
 
 class NovelState(TypedDict, total=False):
-    """小说生成 Agent 的全局状态"""
-
     # === 项目 ===
     project_name: str
     project_dir: str
@@ -32,16 +27,26 @@ class NovelState(TypedDict, total=False):
     plans: List[dict]
 
     # === L4 Agent 输出 ===
+    # 世界观Agent (仅依赖 user_story)
     world_setting: str
-    character_profiles: str
-    outline: str
-    volume_outline: str       # 卷纲（大纲→细纲之间的层级）
-    detailed_outline: str
-    chapter_count: int
-    chapter_titles: List[str]
-    chapters: List[dict]      # [{"index":0, "title":"", "content":""}]
-    complete_novel: str
 
-    # === 控制 ===
+    # 大纲Agent (仅依赖 user_story)
+    outline: str
+
+    # 人物Agent (依赖 world_setting + outline)
+    character_cards: List[dict]   # [{"name":"","identity":"","content":""}]
+
+    # 卷纲Agent (依赖 world_setting + outline + character_cards, 2卷+)
+    volume_outline: str
+
+    # 细纲Agent (依赖 world_setting + character_cards + volume_outline)
+    detailed_outline: str
+
+    # 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline)
+    chapter_count: int
+    chapters: List[dict]          # [{"index":0, "volume":1, "title":"", "content":""}]
+
+    # === 最终 ===
+    complete_novel: str
     current_step: str
     output_dir: str

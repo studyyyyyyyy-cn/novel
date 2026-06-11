@@ -1,93 +1,86 @@
 """
-各 Agent 的工具 Schema（Pydantic 结构化输出）
+各 Agent 的工具 Schema
 
-Agent 专属工具集：
-- 世界观Agent:   WorldSettingTool, CharacterProfilesTool
-- 大纲Agent:     OutlineTool
-- 卷纲Agent:     VolumeOutlineTool
-- 细纲Agent:     DetailedOutlineTool, ChapterCountTool
-- 章节Agent:     ChapterTool
-- 规划层:       PlanningOutput
+依赖链:
+  WorldBuilding: user_story → world_setting
+  Outline:       user_story → outline
+  Character:     world_setting + outline → character_cards
+  VolumeOutline: world_setting + outline + character_cards → volume_outline (2卷+)
+  DetailedOutline: world_setting + character_cards + volume_outline → detailed_outline
+  Chapter:       detailed_outline + character_cards + world_setting + outline → chapter
 """
 
 from pydantic import BaseModel, Field
 
 
 # ============================================================
-# L2 规划层 输出
+# L2 规划层
 # ============================================================
 class PlanItem(BaseModel):
-    id: int = Field(description="任务ID（从1开始）")
-    type: str = Field(description="任务类型：worldbuilding / outline / volume_outline / detailed_outline / chapter")
+    id: int = Field(description="任务ID")
+    type: str = Field(description="类型: worldbuilding/outline/character/volume_outline/detailed_outline/chapter")
     description: str = Field(description="任务描述")
-    chapter_index: int = Field(default=-1, description="章节索引（仅chapter类型使用，其他填-1）")
+    chapter_index: int = Field(default=-1)
 
 
 class PlanningOutput(BaseModel):
-    """L2 规划层：将用户需求拆解为多个 Plan"""
-    thinking: str = Field(description="分析用户需求，制定完整的写作计划")
+    thinking: str = Field(description="分析用户需求")
     plans: list = Field(description="任务计划列表")
 
 
 # ============================================================
-# L4 世界观Agent 工具
+# 世界观Agent (仅依赖 user_story)
 # ============================================================
 class WorldSettingTool(BaseModel):
-    """生成故事世界观设定"""
-    thinking: str = Field(description="分析需求中的世界观元素：时代背景、地理环境、社会结构、势力格局")
+    thinking: str = Field(description="分析用户需求中的世界观元素")
     world_setting: str = Field(description="完整世界观设定，约500-800字")
 
 
-class CharacterProfilesTool(BaseModel):
-    """生成主要人物档案"""
-    thinking: str = Field(description="分析故事需要的人物类型，构思角色性格、背景、动机")
-    character_profiles: str = Field(description="3-5个主要人物档案，每人含姓名/年龄/身份/性格/背景/动机/关系/成长方向")
-
-
 # ============================================================
-# L4 大纲Agent 工具
+# 大纲Agent (仅依赖 user_story)
 # ============================================================
 class OutlineTool(BaseModel):
-    """基于世界观生成完整故事大纲"""
-    thinking: str = Field(description="基于世界观和人物，构思主线情节、核心冲突、情感线和结局")
-    outline: str = Field(description="完整故事大纲，含主线情节/核心冲突/情感线/高潮/结局，约500-800字")
+    thinking: str = Field(description="基于用户需求构思主线情节")
+    outline: str = Field(description="完整故事大纲，约500-800字")
 
 
 # ============================================================
-# L4 卷纲Agent 工具
+# 人物Agent (依赖 world_setting + outline)
+# ============================================================
+class CharacterCardTool(BaseModel):
+    thinking: str = Field(description="分析世界观和大纲，设计有深度的人物")
+    character_cards: str = Field(
+        description="所有人物卡片的Markdown文档。每个人物以'## 身份_姓名'的二级标题开头。"
+        "至少3个主要人物，至多8个。每个卡片含: 基本信息/性格特点/背景故事/核心动机/关系网/成长弧线。"
+        "示例: ## 主角_萧逸\\n\\n### 基本信息\\n- 姓名: 萧逸\\n- 年龄: 25\\n..."
+    )
+
+
+# ============================================================
+# 卷纲Agent (依赖 world_setting + outline + character_cards, 2卷+)
 # ============================================================
 class VolumeOutlineTool(BaseModel):
-    """基于大纲生成卷纲（分卷规划）"""
-    thinking: str = Field(description="分析大纲结构，决定最优分卷方案，每卷包含若干章节")
-    volume_outline: str = Field(description="""分卷规划。每卷含：
-- 卷标题
-- 本卷核心事件
-- 包含的章节范围（如第1-3章）
-- 本卷的人物发展重点
-- 本卷的情感线推进
-通常分为2-4卷，每卷3-5章。""")
+    thinking: str = Field(description="分析大纲和人物，决定分卷方案(至少2卷)")
+    volume_outline: str = Field(description="分卷规划。必须≥2卷，每卷含: 卷标题/核心事件/章节范围/人物发展/情感推进")
 
 
 # ============================================================
-# L4 细纲Agent 工具
+# 细纲Agent (依赖 world_setting + character_cards + volume_outline)
 # ============================================================
 class DetailedOutlineTool(BaseModel):
-    """展开章节写作规划"""
-    thinking: str = Field(description="分析大纲和卷纲，确定每章核心事件和人物发展节点")
-    detailed_outline: str = Field(description="按章节划分的详细写作规划，每章含标题/核心事件/人物发展/情感推进/预估字数")
+    thinking: str = Field(description="基于卷纲和人物，展开每章详细规划")
+    detailed_outline: str = Field(description="按卷+章划分的详细写作规划")
 
 
 class ChapterCountTool(BaseModel):
-    """决定最优章节数量"""
-    thinking: str = Field(description="根据细纲内容分析最优章节数量（3-8章）")
-    chapter_count: int = Field(description="建议的章节数量（3-8之间）")
+    thinking: str = Field(description="根据细纲分析最优章节数")
+    chapter_count: int = Field(description="建议章节数(3-15)")
 
 
 # ============================================================
-# L4 章节Agent 工具
+# 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline)
 # ============================================================
 class ChapterTool(BaseModel):
-    """生成单个章节内容"""
-    thinking: str = Field(description="回顾细纲中本章要点，考虑与前章的连贯性，构思本章开场、发展和结尾")
+    thinking: str = Field(description="回顾细纲、人物和世界观，构思本章内容")
     chapter_title: str = Field(description="本章标题")
-    chapter_content: str = Field(description="本章完整正文，文笔流畅，对话自然，情节有力推进")
+    chapter_content: str = Field(description="本章完整正文")

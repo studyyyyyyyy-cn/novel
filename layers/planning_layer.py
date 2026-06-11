@@ -41,12 +41,14 @@ def planning_layer(state: NovelState, llm: ChatOpenAI) -> dict:
 
 请使用 PlanningOutput 工具输出你的规划。
 
-你需要将用户的小说需求拆解为以下类型的 Plan：
+你需要将用户的小说需求拆解为以下类型的 Plan（按依赖顺序）：
 
 1. **worldbuilding** (世界观构建) — 1个
 2. **outline** (大纲生成) — 1个
-3. **detailed_outline** (细纲展开) — 1个
-4. **chapter** (章节撰写) — N个（N = 4~7章，根据故事复杂度决定）
+3. **character** (人物卡片) — 1个
+4. **volume_outline** (分卷规划 ≥2卷) — 1个
+5. **detailed_outline** (细纲展开) — 1个
+6. **chapter** (章节撰写) — N个（N = 4~10章，根据故事复杂度决定）
 
 每个 Plan 必须包含：
 - id: 从1开始的顺序编号
@@ -58,10 +60,12 @@ def planning_layer(state: NovelState, llm: ChatOpenAI) -> dict:
 {
   "thinking": "分析用户需求...",
   "plans": [
-    {"id": 1, "type": "worldbuilding", "description": "构建故事世界观和人物设定", "chapter_index": -1},
-    {"id": 2, "type": "outline", "description": "生成完整故事大纲", "chapter_index": -1},
-    {"id": 3, "type": "detailed_outline", "description": "展开细纲", "chapter_index": -1},
-    {"id": 4, "type": "chapter", "description": "撰写第1章", "chapter_index": 0},
+    {"id": 1, "type": "worldbuilding", "description": "构建世界观", "chapter_index": -1},
+    {"id": 2, "type": "outline", "description": "生成大纲", "chapter_index": -1},
+    {"id": 3, "type": "character", "description": "生成人物卡片", "chapter_index": -1},
+    {"id": 4, "type": "volume_outline", "description": "分卷规划(≥2卷)", "chapter_index": -1},
+    {"id": 5, "type": "detailed_outline", "description": "展开细纲", "chapter_index": -1},
+    {"id": 6, "type": "chapter", "description": "第1章", "chapter_index": 0},
     ...
   ]
 }
@@ -114,16 +118,18 @@ def planning_layer(state: NovelState, llm: ChatOpenAI) -> dict:
 
 
 def _default_plans(user_story: str) -> list:
-    """规划层失败时的默认计划"""
+    """规划层失败时的默认计划（按依赖链排序）"""
     return [
-        {"id": 1, "type": "worldbuilding", "description": "构建故事世界观和核心人物", "status": "pending", "chapter_index": -1},
-        {"id": 2, "type": "outline", "description": "生成完整故事大纲", "status": "pending", "chapter_index": -1},
-        {"id": 3, "type": "detailed_outline", "description": "展开章节详细规划", "status": "pending", "chapter_index": -1},
-        {"id": 4, "type": "chapter", "description": "生成第1章", "status": "pending", "chapter_index": 0},
-        {"id": 5, "type": "chapter", "description": "生成第2章", "status": "pending", "chapter_index": 1},
-        {"id": 6, "type": "chapter", "description": "生成第3章", "status": "pending", "chapter_index": 2},
-        {"id": 7, "type": "chapter", "description": "生成第4章", "status": "pending", "chapter_index": 3},
-        {"id": 8, "type": "chapter", "description": "生成第5章", "status": "pending", "chapter_index": 4},
+        {"id": 1, "type": "worldbuilding", "description": "构建故事世界观", "status": "pending", "chapter_index": -1},
+        {"id": 2, "type": "outline", "description": "生成故事大纲", "status": "pending", "chapter_index": -1},
+        {"id": 3, "type": "character", "description": "生成人物卡片", "status": "pending", "chapter_index": -1},
+        {"id": 4, "type": "volume_outline", "description": "生成分卷规划(≥2卷)", "status": "pending", "chapter_index": -1},
+        {"id": 5, "type": "detailed_outline", "description": "展开细纲", "status": "pending", "chapter_index": -1},
+        {"id": 6, "type": "chapter", "description": "第1章", "status": "pending", "chapter_index": 0},
+        {"id": 7, "type": "chapter", "description": "第2章", "status": "pending", "chapter_index": 1},
+        {"id": 8, "type": "chapter", "description": "第3章", "status": "pending", "chapter_index": 2},
+        {"id": 9, "type": "chapter", "description": "第4章", "status": "pending", "chapter_index": 3},
+        {"id": 10, "type": "chapter", "description": "第5章", "status": "pending", "chapter_index": 4},
     ]
 
 
