@@ -267,14 +267,19 @@ def generate_chapters_interactive(project_dir, state, llm):
                         break
 
                 # === 审查层 ===
-                review_result = run_review_agent(state, llm)
+                try:
+                    review_result = run_review_agent(state, llm)
+                except Exception as e:
+                    print(f"\n  ⚠ 审查调用失败: {e}，跳过审查进入手动选择...")
+                    review_result = {"review_avg_score": 0, "review_scores": {},
+                                     "review_feedback": "", "review_comment": f"审查异常: {e}"}
+
                 avg = review_result.get("review_avg_score", 0)
                 scores = review_result.get("review_scores", {})
                 feedback = review_result.get("review_feedback", "")
                 comment = review_result.get("review_comment", "")
 
                 s = scores
-                # 打印完整评审结果
                 print(f"\n  {'='*50}")
                 print(f"  🔍 审查结果 (第{review_round+1}轮)")
                 print(f"  {'='*50}")
@@ -293,13 +298,13 @@ def generate_chapters_interactive(project_dir, state, llm):
                 print(f"  {'='*50}")
 
                 # 用户决定
-                print(f"\n  请选择:")
-                print(f"    1 — 接受本章 (保存，进入下一章)")
-                print(f"    2 — 用AI建议重写 (反馈发给Agent重新生成)")
+                print(f"\n  📌 请决定本章去向:")
+                print(f"    1 — 接受并保存，继续下一章")
+                print(f"    2 — 用AI建议重写后重新审查")
                 if feedback:
-                    print(f"    3 — 修改建议后重写 (你编辑反馈，再发给Agent)")
-                print(f"    0 — 跳过 (不保存，进入下一章)")
-                c = input(f"\n  选择 [0-3]: ").strip()
+                    print(f"    3 — 修改建议后重写（你编辑反馈内容）")
+                print(f"    0 — 跳过不保存，继续下一章")
+                c = input(f"\n  👉 选择 [0-3]: ").strip()
 
                 if c == "1":
                     state.pop("review_feedback", None)
@@ -307,27 +312,36 @@ def generate_chapters_interactive(project_dir, state, llm):
                         if ch["index"] == idx:
                             vol = ch.get("volume", 1)
                             save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""), vol)
-                            print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» 已保存")
+                            print(f"  ✅ 第{idx+1}章 «{ch.get('title','')}» 已保存")
                             break
                     break
                 elif c == "3" and feedback:
-                    print(f"\n  当前AI建议 (可编辑):")
-                    print(f"  {feedback[:800]}")
-                    edited = _input_multiline("\n  输入修改后的建议 (空行结束，直接回车保留原建议): ")
+                    print(f"\n  📝 当前AI建议 (可修改):")
+                    print(f"  {'─'*40}")
+                    print(f"  {feedback[:600]}")
+                    print(f"  {'─'*40}")
+                    edited = _input_multiline("\n  输入修改后的建议 (空行结束，直接回车=不改): ")
                     state["review_feedback"] = edited if edited.strip() else feedback
-                    print(f"  → 使用修改后的建议重新生成...")
-                    # 继续循环 → 下一轮生成+审查
+                    print(f"  🔄 使用修改后的建议重新生成...")
                 elif c == "2":
                     state["review_feedback"] = feedback if feedback else "请全面提升本章质量，增强文学性和可读性。"
-                    print(f"  → 反馈已发给Agent，重新生成...")
-                    # 继续循环
+                    print(f"  🔄 反馈已发给Agent，重新生成...")
                 else:  # "0" 或其他
                     state.pop("review_feedback", None)
-                    print(f"  → 跳过本章")
+                    print(f"  ⏭ 跳过本章，继续...")
                     break
             except KeyboardInterrupt:
                 print(f"\n⏸ 第{idx+1}章已中断"); reset_interrupted()
                 input("\n按回车返回..."); return state
+            except Exception as e:
+                print(f"\n  ❌ 审查流程异常: {e}")
+                import traceback; traceback.print_exc()
+                print(f"  → 自动接受当前版本")
+                for ch in new_chapters:
+                    if ch["index"] == idx:
+                        save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""), 1)
+                        break
+                break
 
     if not is_interrupted(): print(f"\n章节生成完成！")
     input("\n按回车返回..."); return state
