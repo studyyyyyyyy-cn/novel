@@ -206,29 +206,69 @@ def generate_chapters_interactive(project_dir, state, llm):
     chapters = state.get("chapters", [])
     existing_indices = {c["index"] for c in chapters}
 
-    # 打印章纲概览
-    print(f"\n  章纲计划 ({chapter_count}章):")
+    # 统计卷信息
+    vol_map = {}  # {vol_num: {"name": str, "chapters": [idx, ...]}}
     for p in chapter_plan:
-        print(f"    第{p['index']+1}章 {p.get('title_hint','')} [{p.get('volume_name','卷?')}]")
+        vn = p.get("volume", 1)
+        if vn not in vol_map:
+            vol_map[vn] = {"name": p.get("volume_name", f"卷{vn}"), "chapters": []}
+        vol_map[vn]["chapters"].append(p["index"])
 
-    print(f"\n规划章节数: {chapter_count}  已有: {len(chapters)} 章")
+    # 打印章纲概览（按卷分组）
+    print(f"\n  章纲计划 ({chapter_count}章, {len(vol_map)}卷):")
+    for vn in sorted(vol_map.keys()):
+        vi = vol_map[vn]
+        done = sum(1 for idx in vi["chapters"] if idx in existing_indices)
+        print(f"    [{vi['name']}] ({done}/{len(vi['chapters'])})")
+        for idx in vi["chapters"]:
+            p = chapter_plan[idx]
+            tag = "✓" if idx in existing_indices else "○"
+            print(f"      {tag} 第{idx+1}章 {p.get('title_hint','')}")
+
+    print(f"\n{'─' * 50}")
+    print("  1 — 生成全部章节")
+    print("  2 — 仅生成缺失章节")
+    print("  3 — 按卷生成    (选卷号 → 生成该卷所有章节)")
+    print("  4 — 指定章节    (输入章号 → 单章生成)")
+    print("  5 — 查看已有章节")
+    print("  0 — 返回")
     print(f"{'─' * 50}")
-    print("  1 — 全部生成  2 — 仅生成缺失  3 — 单章重生成  4 — 查看已有  0 — 返回")
 
-    choice = input("请选择 [0-4]: ").strip()
+    choice = input("请选择 [0-5]: ").strip()
     if choice == "0": return state
-    if choice == "4":
-        for ch in sorted(chapters, key=lambda c: c["index"]):
-            print(f"  第{ch['index']+1}章 {ch.get('title','')} — {len(ch.get('content',''))} 字 (卷{ch.get('volume',1)})")
+    if choice == "5":
+        for vn in sorted(vol_map.keys()):
+            print(f"\n  [{vol_map[vn]['name']}]")
+            for idx in vol_map[vn]["chapters"]:
+                ch = next((c for c in chapters if c["index"] == idx), None)
+                if ch:
+                    print(f"    第{idx+1}章 {ch.get('title','')} — {len(ch.get('content',''))} 字")
+                else:
+                    print(f"    第{idx+1}章 — 未生成")
         input("\n按回车返回..."); return state
 
     to_generate = []
-    if choice == "1": to_generate = list(range(chapter_count))
+    if choice == "1":
+        to_generate = list(range(chapter_count))
     elif choice == "2":
         to_generate = [i for i in range(chapter_count) if i not in existing_indices]
         if not to_generate:
             print("所有章节已生成完毕！"); input("\n按回车返回..."); return state
     elif choice == "3":
+        # 按卷生成
+        print(f"\n  可选卷:")
+        for vn in sorted(vol_map.keys()):
+            vi = vol_map[vn]
+            print(f"    {vn} — {vi['name']} ({len(vi['chapters'])}章)")
+        try:
+            vn = int(input("\n  选择卷号: ").strip())
+            if vn in vol_map:
+                to_generate = vol_map[vn]["chapters"]
+            else:
+                print(f"无效卷号"); input("\n按回车..."); return state
+        except ValueError:
+            print("无效"); input("\n按回车..."); return state
+    elif choice == "4":
         try:
             idx = int(input("章节号（从1开始）: ").strip()) - 1
             if 0 <= idx < chapter_count: to_generate = [idx]
