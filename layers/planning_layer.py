@@ -8,29 +8,15 @@ LLM 分析用户需求，将其拆解为多个 Plan（message），包括：
 - chapter (N个，N = 3~8)
 """
 
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from state import NovelState
 from tools.schemas import PlanningOutput
+from stream_utils import safe_stream_invoke
 from logger import get_logger
 
-_structured_output_supported = True
 
-
-def _safe_invoke(llm, schema, messages, step_name):
-    global _structured_output_supported
-    if _structured_output_supported:
-        try:
-            return llm.with_structured_output(schema).invoke(messages)
-        except Exception:
-            _structured_output_supported = False
-            get_logger().log(step_name, "结构化输出不支持，降级为普通调用")
-    response = llm.invoke(messages)
-    return response.content if hasattr(response, "content") else str(response)
-
-
-def planning_layer(state: NovelState, llm: ChatOpenAI) -> dict:
+def planning_layer(state: NovelState, llm) -> dict:
     """L2: 将用户需求拆解为多个 Plan（message 形式）"""
     logger = get_logger()
     user_story = state["user_story"]
@@ -77,14 +63,12 @@ def planning_layer(state: NovelState, llm: ChatOpenAI) -> dict:
 
     msg = HumanMessage(content=f"用户需求：{user_story}\n\n请使用 PlanningOutput 工具输出完整任务计划。")
 
-    result = _safe_invoke(llm, PlanningOutput, [system, msg], "L2-规划层")
+    result, ok = safe_stream_invoke(llm, PlanningOutput, [system, msg],
+                                      "📋 规划层 拆解任务...", fallback_key="plans")
 
-    if isinstance(result, PlanningOutput):
+    if ok:
         plans_raw = result.plans
-        thinking = result.thinking
     else:
-        # 降级：尝试从文本中解析
-        thinking = ""
         plans_raw = _parse_plans_from_text(str(result))
 
     # 确保每个plan有正确格式
