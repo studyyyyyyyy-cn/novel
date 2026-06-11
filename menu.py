@@ -316,11 +316,11 @@ def project_menu(project_dir: str, project_name: str):
         print("  6 — 章节生成      (← 细纲 + 人物 + 世界观 + 大纲)")
         print(f"{'─' * 50}")
         print("  7 — 一键全流程 (1→2→3→4→5→6)")
-        print("  8 — 查看正文     9 — 保存所有内容")
-        print("  0 — 返回主菜单")
+        print("  8 — 查看正文     9 — 评审章节")
+        print("  S — 保存所有内容  0 — 返回主菜单")
         print(f"{'─' * 50}")
 
-        choice = input("\n请选择 [0-9]: ").strip()
+        choice = input("\n请选择: ").strip().upper()
         if choice == "0": return
 
         elif choice == "1":
@@ -401,7 +401,7 @@ def project_menu(project_dir: str, project_name: str):
                 for i, ch in enumerate(sorted_chs, 1):
                     print(f"  {i}. 第{ch['index']+1}章 {ch.get('title','')} — {len(ch.get('content',''))} 字 (卷{ch.get('volume',1)})")
                 print(f"\n{'─' * 50}")
-                print("  数字→记事本打开 / A→全部打开 / W→打开正文文件夹 / 0→返回")
+                print("  数字→记事本打开 / R→评审该章 / A→全部打开 / W→正文文件夹 / 0→返回")
                 c = input("\n请选择: ").strip().upper()
                 body_dir = os.path.join(project_dir, "正文")
                 if c == "0": pass
@@ -416,6 +416,20 @@ def project_menu(project_dir: str, project_name: str):
                     input("\n按回车返回...")
                 elif c == "W":
                     os.startfile(body_dir) if os.name == "nt" else os.system(f"open '{body_dir}'")
+                    input("\n按回车返回...")
+                elif c == "R":
+                    # 在查看界面中评审指定章节
+                    c2 = input("评审第几章？(输入数字): ").strip()
+                    if c2.isdigit() and 1 <= int(c2) <= len(sorted_chs):
+                        from agents.review_agent import run_review_agent
+                        ch = sorted_chs[int(c2)-1]
+                        ts = dict(state); ts["chapter_index"] = ch["index"]; ts["chapters"] = [ch]
+                        r = run_review_agent(ts, None)
+                        s = r.get("review_scores", {})
+                        avg = r.get("review_avg_score", 0)
+                        print(f"\n  评分: {s.get('hook',0)}/{s.get('info',0)}/{s.get('emotion',0)}/"
+                              f"{s.get('structure',0)}/{s.get('detail',0)}/{s.get('consistency',0)} = {avg:.1f} "
+                              f"{'✓通过' if r.get('review_passed') else '✗不通过'}")
                     input("\n按回车返回...")
                 elif c.isdigit() and 1 <= int(c) <= len(sorted_chs):
                     ch = sorted_chs[int(c)-1]
@@ -439,6 +453,48 @@ def project_menu(project_dir: str, project_name: str):
                 else: print("无效"); input("\n按回车...")
 
         elif choice == "9":
+            # 评审指定章节
+            from agents.review_agent import run_review_agent
+            chapters = state.get("chapters", [])
+            sorted_chs = sorted(chapters, key=lambda c: c["index"])
+            if not sorted_chs:
+                print("\n暂无章节，请先生成。")
+                input("\n按回车返回...")
+            else:
+                _print_header("评审章节")
+                print(f"\n  可选章节:")
+                for i, ch in enumerate(sorted_chs, 1):
+                    print(f"  {i}. 第{ch['index']+1}章 {ch.get('title','')} — {len(ch.get('content',''))} 字")
+                print(f"  0 — 返回")
+                c = input("\n选择要评审的章节: ").strip()
+                if c.isdigit() and 1 <= int(c) <= len(sorted_chs):
+                    ch = sorted_chs[int(c)-1]
+                    temp_state = dict(state)
+                    temp_state["chapter_index"] = ch["index"]
+                    temp_state["chapters"] = [ch]
+                    print(f"\n正在评审《{ch.get('title','')}》...\n")
+                    r = run_review_agent(temp_state, None)
+                    scores = r.get("review_scores", {})
+                    avg = r.get("review_avg_score", 0)
+                    passed = r.get("review_passed", False)
+                    print(f"  {'='*50}")
+                    print(f"  评审结果: 《{ch.get('title','')}》")
+                    print(f"  {'='*50}")
+                    print(f"  一、钩子-过程-落点:  {scores.get('hook',0)}/10")
+                    print(f"  二、信息增量与效率:  {scores.get('info',0)}/10")
+                    print(f"  三、情绪曲线与爽感:  {scores.get('emotion',0)}/10")
+                    print(f"  四、微戏剧结构:      {scores.get('structure',0)}/10")
+                    print(f"  五、细节与文笔:      {scores.get('detail',0)}/10")
+                    print(f"  六、一致性与人工率:  {scores.get('consistency',0)}/10")
+                    print(f"  {'─'*50}")
+                    print(f"  平均分: {avg:.1f}  →  {'✓ 通过 (≥8)' if passed else '✗ 不通过 (<8)'}")
+                    if not passed:
+                        print(f"\n  改进建议:\n{r.get('review_feedback','无')[:800]}")
+                    input(f"\n按回车返回...")
+                elif c != "0":
+                    print("无效选择"); input("\n按回车...")
+
+        elif choice == "S":
             save_all(state)
             print("✓ 所有内容已保存")
             input("\n按回车返回...")
