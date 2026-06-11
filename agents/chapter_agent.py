@@ -31,12 +31,12 @@ def run_chapter_agent(state: NovelState, llm: ChatOpenAI) -> dict:
     """章节Agent：使用 ChapterTool 生成当前计划的章节"""
     logger = get_logger()
 
-    # 从当前plan获取章节索引
+    # 从 plan 或 state 获取章节索引
     plans = state.get("plans", [])
-    chapter_idx = 0
+    chapter_idx = state.get("chapter_index", 0)  # 默认用 state
     for p in plans:
         if p.get("type") == "chapter" and p.get("status") == "pending":
-            chapter_idx = p.get("chapter_index", 0)
+            chapter_idx = p.get("chapter_index", chapter_idx)
             break
 
     chapter_count = state.get("chapter_count", 5)

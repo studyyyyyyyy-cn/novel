@@ -475,31 +475,52 @@ def project_menu(project_dir: str, project_name: str):
             state = generate_chapters_interactive(project_dir, state, llm)
 
         elif choice == "6":
-            _print_header(f"《{project_name}》 — 全部内容")
-            for key, name in [
-                ("world_setting", "🌍 世界观"),
-                ("character_profiles", "👥 人物档案"),
-                ("outline", "📋 大纲"),
-                ("volume_outline", "📚 卷纲"),
-                ("detailed_outline", "📝 细纲"),
-            ]:
-                content = state.get(key, "")
-                print(f"\n{'─' * 50}")
-                print(f"  {name}  ({len(content)} 字)")
-                print(f"{'─' * 50}")
-                if content:
-                    print(content[:500])
-                    if len(content) > 500:
-                        print(f"... [共 {len(content)} 字]")
-                else:
-                    print("  （空）")
+            # 查看正文：列出章节，选择后用记事本打开
+            _print_header(f"《{project_name}》 — 正文")
             chapters = state.get("chapters", [])
-            print(f"\n{'─' * 50}")
-            print(f"  📖 章节 ({len(chapters)} 章)")
-            print(f"{'─' * 50}")
-            for ch in sorted(chapters, key=lambda c: c["index"]):
-                print(f"  第{ch['index']+1}章 {ch.get('title','')} — {len(ch.get('content',''))} 字")
-            input("\n按回车返回...")
+            sorted_chs = sorted(chapters, key=lambda c: c["index"])
+            if not sorted_chs:
+                print("\n  （暂无章节）")
+                input("\n按回车返回...")
+            else:
+                print(f"\n  共 {len(sorted_chs)} 章:")
+                for i, ch in enumerate(sorted_chs, 1):
+                    print(f"  {i}. 第{ch['index']+1}章 {ch.get('title','')} — {len(ch.get('content',''))} 字")
+                print(f"\n{'─' * 50}")
+                print("  输入数字用记事本打开对应章节")
+                print("  A — 用记事本打开所有章节")
+                print("  W — 打开正文文件夹")
+                print("  0 — 返回")
+                print(f"{'─' * 50}")
+                c = input("\n请选择: ").strip().upper()
+
+                chapters_dir = os.path.join(project_dir, "正文")
+                if c == "0":
+                    pass  # 返回
+                elif c == "A":
+                    for ch in sorted_chs:
+                        fname = f"第{ch['index']+1:02d}章 {ch.get('title','')[:30]}.txt"
+                        fpath = os.path.join(chapters_dir, fname)
+                        if os.path.exists(fpath):
+                            os.startfile(fpath) if os.name == "nt" else os.system(f"open '{fpath}'")
+                    print(f"  已打开 {len(sorted_chs)} 个文件")
+                    input("\n按回车返回...")
+                elif c == "W":
+                    os.startfile(chapters_dir) if os.name == "nt" else os.system(f"open '{chapters_dir}'")
+                    input("\n按回车返回...")
+                elif c.isdigit() and 1 <= int(c) <= len(sorted_chs):
+                    ch = sorted_chs[int(c) - 1]
+                    fname = f"第{ch['index']+1:02d}章 {ch.get('title','')[:30]}.txt"
+                    fpath = os.path.join(chapters_dir, fname)
+                    if os.path.exists(fpath):
+                        os.startfile(fpath) if os.name == "nt" else os.system(f"open '{fpath}'")
+                        print(f"  已打开: {fname}")
+                    else:
+                        print(f"  文件不存在: {fpath}")
+                    input("\n按回车返回...")
+                else:
+                    print("无效选择")
+                    input("\n按回车返回...")
 
         elif choice == "7":
             # 一键全流程
