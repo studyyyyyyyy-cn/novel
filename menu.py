@@ -223,30 +223,61 @@ def generate_chapters_interactive(project_dir, state, llm):
     if not to_generate: return state
 
     print(f"\n即将生成 {len(to_generate)} 章... (Ctrl+C 可中断)")
+    from agents.review_agent import run_review_agent
+
     for idx in to_generate:
         if is_interrupted():
             print("\n⏸ 已中断，已完成部分已保存。"); reset_interrupted()
             input("\n按回车返回..."); return state
+
         print(f"\n{'─' * 50}\n  生成第 {idx+1}/{chapter_count} 章...")
-        try:
-            temp_state = dict(state)
-            temp_state["chapter_index"] = idx
-            temp_state["chapter_count"] = chapter_count
-            result = run_chapter_agent(temp_state, llm)
-            new_chapters = result.get("chapters", [])
-            for ch in new_chapters:
-                if ch["index"] == idx:
-                    vol = ch.get("volume", 1)
-                    save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""), vol)
-                    old_chapters = state.get("chapters", [])
-                    updated = [c for c in old_chapters if c["index"] != idx]
-                    updated.append(ch)
-                    state["chapters"] = updated
-                    print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» {len(ch.get('content',''))} 字 (卷{vol})")
-                    break
-        except KeyboardInterrupt:
-            print(f"\n⏸ 第{idx+1}章已中断，已完成部分已保存。"); reset_interrupted()
-            input("\n按回车返回..."); return state
+
+        # 生成 + 审查 + 重写循环（最多3轮）
+        for review_round in range(3):
+            try:
+                temp_state = dict(state)
+                temp_state["chapter_index"] = idx
+                temp_state["chapter_count"] = chapter_count
+                result = run_chapter_agent(temp_state, llm)
+                new_chapters = result.get("chapters", [])
+
+                # 更新state中的章节（供审查Agent读取）
+                for ch in new_chapters:
+                    if ch["index"] == idx:
+                        old_chapters = state.get("chapters", [])
+                        updated = [c for c in old_chapters if c["index"] != idx]
+                        updated.append(ch)
+                        state["chapters"] = updated
+                        break
+
+                # === 审查层 ===
+                review_result = run_review_agent(state, llm)
+                passed = review_result.get("review_passed", True)
+                avg = review_result.get("review_avg_score", 0)
+                scores = review_result.get("review_scores", {})
+                feedback = review_result.get("review_feedback", "")
+
+                s = scores
+                print(f"  [审查] {s.get('hook',0)}/{s.get('info',0)}/{s.get('emotion',0)}/"
+                      f"{s.get('structure',0)}/{s.get('detail',0)}/{s.get('consistency',0)} = {avg:.1f}",
+                      "✓" if passed else f"✗ 退回重写({review_round+1}/3)")
+
+                if passed or review_round >= 2:
+                    # 通过或已达最大轮次
+                    for ch in new_chapters:
+                        if ch["index"] == idx:
+                            vol = ch.get("volume", 1)
+                            save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""), vol)
+                            print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» {len(ch.get('content',''))} 字 (卷{vol})")
+                            break
+                    break  # 跳出审查循环
+                else:
+                    # 未通过：将反馈注入state供下轮生成
+                    print(f"  → {feedback[:100]}...")
+                    state["review_feedback"] = feedback
+            except KeyboardInterrupt:
+                print(f"\n⏸ 第{idx+1}章已中断"); reset_interrupted()
+                input("\n按回车返回..."); return state
 
     if not is_interrupted(): print(f"\n章节生成完成！")
     input("\n按回车返回..."); return state

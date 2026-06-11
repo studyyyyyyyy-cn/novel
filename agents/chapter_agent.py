@@ -61,9 +61,15 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
 【细纲(本章规划)】{detailed_outline[:1200]}
 用户需求: {user_story}""")
 
+    # 如有审查反馈（重写轮），加入改进指令
+    review_feedback = state.get("review_feedback", "")
     messages = [system]
     if prev_content:
         messages.append(HumanMessage(content=f"【上一章结尾】\n...{prev_content}"))
+    if review_feedback:
+        messages.append(HumanMessage(content=f"⚠ 上一版未通过审查，以下是编辑的具体修改要求，必须逐条改进：\n\n{review_feedback}\n\n请重新撰写，必须解决以上所有问题。"))
+        # 清除已使用的反馈
+        state["review_feedback"] = ""
     messages.append(HumanMessage(content=f"撰写第{chapter_idx+1}章，3000字左右。"))
 
     # 生成 + 空内容重试（最多3次）

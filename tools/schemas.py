@@ -84,3 +84,23 @@ class ChapterTool(BaseModel):
     thinking: str = Field(description="回顾细纲、人物和世界观，构思本章内容")
     chapter_title: str = Field(description="本章标题")
     chapter_content: str = Field(description="本章完整正文")
+
+
+# ============================================================
+# 审查Agent (依赖 chapter_content + world_setting + detailed_outline + character_cards)
+# ============================================================
+class ChapterReviewTool(BaseModel):
+    """6维度严苛审查，平均分<8则退回重写"""
+    thinking: str = Field(description="逐维度分析本章质量")
+
+    # 六个维度 1-10分
+    hook_score: int = Field(description="一、钩子-过程-落点闭环 (1-10): 开篇悬念/过程紧凑/结尾下钩")
+    info_score: int = Field(description="二、信息增量与叙事效率 (1-10): 有效推进/无注水/节奏密度")
+    emotion_score: int = Field(description="三、情绪曲线与即时爽感 (1-10): 微情绪单元/爽点兑现/情绪基调到位")
+    structure_score: int = Field(description="四、单章微戏剧结构 (1-10): 目标冲突/行动反应/局势变化")
+    detail_score: int = Field(description="五、细节与文笔 (1-10): 视点清晰/场景演示/无水分冗余")
+    consistency_score: int = Field(description="六、一致性与人工率 (1-10): 动机合理/无世界观冲突/不似AI所写")
+
+    passed: bool = Field(description="平均分是否≥8，通过审查")
+    overall_comment: str = Field(description="总体评价(刻薄严厉)")
+    improvement_suggestions: str = Field(description="具体改进指令(若不通过则必须详细列出每项问题及修改要求)")

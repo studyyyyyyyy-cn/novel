@@ -46,6 +46,11 @@ class NovelState(TypedDict, total=False):
     chapter_count: int
     chapters: List[dict]          # [{"index":0, "volume":1, "title":"", "content":""}]
 
+    # === 审查 ===
+    review_feedback: str  # 审查未通过时的改进指令
+    review_passed: bool
+    review_avg_score: float
+
     # === 最终 ===
     complete_novel: str
     current_step: str
