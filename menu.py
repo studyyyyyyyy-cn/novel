@@ -109,14 +109,30 @@ def edit_mode(
             input("\n按回车返回...")
             return state
 
-        # 如果旧内容为空，直接保存新的
+        # 如果旧内容为空，预览后确认保存
         if not old_content:
-            print(f"\n生成完成（{len(new_content)} 字），直接保存。")
+            print(f"\n生成完成（{len(new_content)} 字）。")
             _show_content(f"新的{component_name}", new_content)
-            save_component(project_dir, component_key, new_content)
-            state[component_key] = new_content
-            input("\n按回车返回...")
-            return state
+            confirm = input(f"\n保存？[Y=保存 / n=放弃 / e=手动编辑] ").strip().lower()
+            if confirm == "n":
+                print(f"✗ 已放弃，{component_name}保持为空。")
+                input("\n按回车返回...")
+                return state
+            elif confirm == "e":
+                print("\n请粘贴修改后的内容（空行结束）:")
+                edited = _input_multiline()
+                if edited.strip():
+                    save_component(project_dir, component_key, edited)
+                    state[component_key] = edited
+                    print(f"✓ 已保存修改后的{component_name}")
+                input("\n按回车返回...")
+                return state
+            else:  # 默认 Y
+                save_component(project_dir, component_key, new_content)
+                state[component_key] = new_content
+                print(f"✓ 已保存{component_name}")
+                input("\n按回车返回...")
+                return state
 
         # 新旧对比
         while True:
@@ -285,6 +301,109 @@ def generate_chapters_interactive(project_dir: str, state: dict, llm):
 
 
 # ============================================================
+# 世界观编辑（特殊：一次Agent调用生成两个组件）
+# ============================================================
+
+def _edit_worldbuilding(project_dir: str, state: dict, llm):
+    """世界观编辑：Agent 同时生成世界观+人物档案，统一对比保存"""
+    from agents.worldbuilding_agent import run_worldbuilding_agent
+
+    _print_header("编辑 世界观 & 人物档案")
+
+    old_ws = state.get("world_setting", "")
+    old_cp = state.get("character_profiles", "")
+
+    status_ws = f"有内容 {len(old_ws)} 字" if old_ws else "（空）"
+    status_cp = f"有内容 {len(old_cp)} 字" if old_cp else "（空）"
+    print(f"\n当前世界观: {status_ws}  |  人物档案: {status_cp}")
+    print("\n正在调用 WorldBuilding Agent... (Ctrl+C 可中断)\n")
+
+    try:
+        result = run_worldbuilding_agent(state, llm)
+
+        if is_interrupted():
+            print("\n⏸ 世界观生成已中断，保留原有内容。")
+            reset_interrupted()
+            input("\n按回车返回...")
+            return state
+
+        new_ws = result.get("world_setting", "")
+        new_cp = result.get("character_profiles", "")
+
+        if not new_ws and not new_cp:
+            print("\n[错误] Agent 未能生成新内容")
+            input("\n按回车返回...")
+            return state
+
+        # 逐个对比
+        for key, name, old_val, new_val in [
+            ("world_setting", "世界观", old_ws, new_ws),
+            ("character_profiles", "人物档案", old_cp, new_cp),
+        ]:
+            if not new_val:
+                continue
+            if not old_val:
+                # 新内容，预览确认
+                _show_content(f"新的{name}", new_val)
+                c = input(f"\n保存{name}？[Y/n] ").strip().lower()
+                if c != "n":
+                    save_component(project_dir, key, new_val)
+                    state[key] = new_val
+                    print(f"✓ {name} 已保存")
+            elif new_val != old_val:
+                # 新旧对比
+                state = _compare_and_save(project_dir, state, key, name, old_val, new_val)
+            else:
+                print(f"  {name}: 内容无变化，跳过")
+
+        input("\n按回车返回...")
+        return state
+
+    except KeyboardInterrupt:
+        print("\n⏸ 世界观生成已被中断，保留原有内容。")
+        reset_interrupted()
+        input("\n按回车返回...")
+        return state
+    except Exception as e:
+        print(f"\n[错误] {e}")
+        import traceback
+        traceback.print_exc()
+        input("\n按回车返回...")
+        return state
+
+
+def _compare_and_save(project_dir: str, state: dict, key: str, name: str, old_val: str, new_val: str) -> dict:
+    """新旧对比子函数，供 _edit_worldbuilding 复用"""
+    while True:
+        _print_header(f"{name} — 新旧对比")
+        print(f"\n[旧版] {len(old_val)} 字  |  [新版] {len(new_val)} 字")
+        print(f"{'─' * 50}")
+        print("  1 — 保留新版")
+        print("  2 — 保留旧版")
+        print("  3 — 查看旧版")
+        print("  4 — 查看新版")
+        print("  0 — 跳过（不做更改）")
+        print(f"{'─' * 50}")
+        c = input("请选择 [0-4]: ").strip()
+        if c == "1":
+            save_component(project_dir, key, new_val)
+            state[key] = new_val
+            print(f"✓ 已保存新版{name}")
+            return state
+        elif c == "2":
+            print(f"✓ 保留旧版")
+            return state
+        elif c == "3":
+            _show_content(f"旧版 {name}", old_val)
+            input("\n按回车继续...")
+        elif c == "4":
+            _show_content(f"新版 {name}", new_val)
+            input("\n按回车继续...")
+        elif c == "0":
+            return state
+
+
+# ============================================================
 # 项目菜单
 # ============================================================
 
@@ -334,30 +453,8 @@ def project_menu(project_dir: str, project_name: str):
 
         elif choice == "1":
             from agents.worldbuilding_agent import run_worldbuilding_agent
-            # 世界观编辑
-            state = edit_mode(project_dir, state, "world_setting", "世界观",
-                              lambda s, l: run_worldbuilding_agent(s, l), llm)
-            # 同时也更新 character_profiles（worldbuilding agent 会同时生成）
-            # worldbuilding_agent 返回 world_setting + character_profiles
-            # 但 edit_mode 只处理一个 component_key，所以我们分两次处理
-            # 简化：直接调用 agent 并更新两个字段
-            _print_header("编辑 世界观")
-            print("\n调用世界观Agent...")
-            try:
-                r = run_worldbuilding_agent(state, llm)
-                ws = r.get("world_setting", "")
-                cp = r.get("character_profiles", "")
-                if ws and ws != state.get("world_setting", ""):
-                    state = edit_mode(project_dir, state, "world_setting", "世界观",
-                                      lambda s, l: {"world_setting": ws, "character_profiles": cp}, llm)
-                if cp:
-                    old_cp = state.get("character_profiles", "")
-                    if cp != old_cp:
-                        print(f"\n人物档案也已更新（{len(cp)} 字）")
-                        save_component(project_dir, "character_profiles", cp)
-                        state["character_profiles"] = cp
-            except Exception as e:
-                print(f"[错误] {e}")
+            # 世界观Agent同时生成世界观+人物档案
+            state = _edit_worldbuilding(project_dir, state, llm)
 
         elif choice == "2":
             from agents.outline_agent import run_outline_agent
@@ -504,7 +601,11 @@ def main_menu():
 
             name = extract_novel_name(story)
             print(f"\n项目名: 《{name}》")
-            custom = input("确认项目名（回车确认/输入新名称）: ").strip()
+            custom = input("确认项目名（回车确认 / 输入新名称 / 输入 Q 取消）: ").strip()
+            if custom.upper() == "Q":
+                print("已取消新建项目")
+                input("\n按回车返回主菜单...")
+                continue
             if custom:
                 name = custom
 
@@ -512,6 +613,7 @@ def main_menu():
             print(f"✓ 项目已创建: {project_dir}")
             input("\n按回车进入项目...")
             project_menu(project_dir, name)
+            # 从 project_menu 返回后自动回到主菜单循环
 
         elif choice == "B":
             # 批处理模式
