@@ -252,30 +252,63 @@ def generate_chapters_interactive(project_dir, state, llm):
 
                 # === 审查层 ===
                 review_result = run_review_agent(state, llm)
-                passed = review_result.get("review_passed", True)
                 avg = review_result.get("review_avg_score", 0)
                 scores = review_result.get("review_scores", {})
                 feedback = review_result.get("review_feedback", "")
+                comment = review_result.get("review_comment", "")
 
                 s = scores
-                print(f"  [审查] {s.get('hook',0)}/{s.get('info',0)}/{s.get('emotion',0)}/"
-                      f"{s.get('structure',0)}/{s.get('detail',0)}/{s.get('consistency',0)} = {avg:.1f}",
-                      "✓" if passed else f"✗ 退回重写({review_round+1}/3)")
+                # 打印完整评审结果
+                print(f"\n  {'='*50}")
+                print(f"  🔍 审查结果 (第{review_round+1}轮)")
+                print(f"  {'='*50}")
+                print(f"  一、钩子-过程-落点:  {s.get('hook',0):2d}/10")
+                print(f"  二、信息增量与效率:  {s.get('info',0):2d}/10")
+                print(f"  三、情绪曲线与爽感:  {s.get('emotion',0):2d}/10")
+                print(f"  四、微戏剧结构:      {s.get('structure',0):2d}/10")
+                print(f"  五、细节与文笔:      {s.get('detail',0):2d}/10")
+                print(f"  六、一致性与人工率:  {s.get('consistency',0):2d}/10")
+                print(f"  {'─'*50}")
+                print(f"  平均分: {avg:.1f}  {'✓ 通过' if avg >= 8 else '✗ 未达标'}")
+                if comment:
+                    print(f"\n  📝 总评: {comment[:300]}")
+                if feedback:
+                    print(f"\n  💡 改进建议:\n{feedback[:600]}")
+                print(f"  {'='*50}")
 
-                if passed or review_round >= 2:
-                    # 通过或已达最大轮次 → 保存并清理反馈
+                # 用户决定
+                print(f"\n  请选择:")
+                print(f"    1 — 接受本章 (保存，进入下一章)")
+                print(f"    2 — 用AI建议重写 (反馈发给Agent重新生成)")
+                if feedback:
+                    print(f"    3 — 修改建议后重写 (你编辑反馈，再发给Agent)")
+                print(f"    0 — 跳过 (不保存，进入下一章)")
+                c = input(f"\n  选择 [0-3]: ").strip()
+
+                if c == "1":
                     state.pop("review_feedback", None)
                     for ch in new_chapters:
                         if ch["index"] == idx:
                             vol = ch.get("volume", 1)
                             save_chapter(project_dir, idx, ch.get("title", ""), ch.get("content", ""), vol)
-                            print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» {len(ch.get('content',''))} 字 (卷{vol})")
+                            print(f"  ✓ 第{idx+1}章 «{ch.get('title','')}» 已保存")
                             break
-                    break  # 跳出审查循环
-                else:
-                    # 未通过：将反馈注入state供下轮生成
-                    print(f"  → {feedback[:100]}...")
-                    state["review_feedback"] = feedback
+                    break
+                elif c == "3" and feedback:
+                    print(f"\n  当前AI建议 (可编辑):")
+                    print(f"  {feedback[:800]}")
+                    edited = _input_multiline("\n  输入修改后的建议 (空行结束，直接回车保留原建议): ")
+                    state["review_feedback"] = edited if edited.strip() else feedback
+                    print(f"  → 使用修改后的建议重新生成...")
+                    # 继续循环 → 下一轮生成+审查
+                elif c == "2":
+                    state["review_feedback"] = feedback if feedback else "请全面提升本章质量，增强文学性和可读性。"
+                    print(f"  → 反馈已发给Agent，重新生成...")
+                    # 继续循环
+                else:  # "0" 或其他
+                    state.pop("review_feedback", None)
+                    print(f"  → 跳过本章")
+                    break
             except KeyboardInterrupt:
                 print(f"\n⏸ 第{idx+1}章已中断"); reset_interrupted()
                 input("\n按回车返回..."); return state
