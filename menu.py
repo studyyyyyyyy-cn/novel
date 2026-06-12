@@ -181,10 +181,17 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
             elif c == "3": _show_content(f"旧版 {component_name}", old_content); input("\n按回车...")
             elif c == "4": _show_content(f"新版 {component_name}", new_content); input("\n按回车...")
             elif c == "5":
-                edited = _input_multiline()
+                print(f"\n当前新版{component_name}:")
+                print(new_content[:2000])
+                edited = _input_multiline("\n请输入修改后的内容（空行结束）: ")
                 if edited.strip():
                     save_component(project_dir, component_key, edited)
                     state[component_key] = edited
+                    print(f"✓ 已保存修改后的{component_name}")
+                else:
+                    print(f"⚠ 输入为空，保留新版不变")
+                    save_component(project_dir, component_key, new_content)
+                    state[component_key] = new_content
                 break
             elif c == "0": return state
         input("\n按回车返回..."); return state
@@ -375,7 +382,21 @@ def generate_chapters_interactive(project_dir, state, llm):
 
                 if not current_ch or len(current_ch.get("content", "")) < 100:
                     print(f"  ⚠ 生成内容过短({len(current_ch.get('content','')) if current_ch else 0}字)，自动重试...")
-                    continue  # 不需要审查，直接重试
+                    # 不消耗 review_round，单独重试
+                    for retry in range(3):
+                        temp_state = dict(state)
+                        temp_state["chapter_index"] = idx
+                        temp_state["chapter_count"] = chapter_count
+                        result = run_chapter_agent(temp_state, llm)
+                        for ch in result.get("chapters", []):
+                            if ch["index"] == idx and len(ch.get("content","")) >= 100:
+                                current_ch = ch; break
+                        if current_ch and len(current_ch.get("content","")) >= 100:
+                            break
+                        print(f"    重试 {retry+1}/3...")
+                    if not current_ch or len(current_ch.get("content","")) < 100:
+                        print(f"  ❌ 多次重试仍内容过短，跳过本章")
+                        break  # 跳出 review_round 循环
 
                 # 更新state
                 old_chapters = state.get("chapters", [])
@@ -481,14 +502,14 @@ def generate_chapters_interactive(project_dir, state, llm):
 
                 # 内层菜单结束 → 判断去向
                 if c in ("1", "1_done"):
-                    if c != "1_done":  # 直接选1的需要保存
-                        state.pop("review_feedback", None)
+                    state.pop("review_feedback", None)
+                    if c != "1_done":
                         save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
                                      current_ch.get("volume", 1))
                     print(f"  ✅ 第{idx+1}章已保存，继续下一章")
-                    c = "done"  # 标记完成
                     break  # 跳出 review_round 循环
                 elif c in ("4", "0"):
+                    state.pop("review_feedback", None)
                     break  # 跳出 review_round 循环（撤回/跳过）
                 # c == "2" (重写) 或 c == "3" (直接重写) → 继续 review_round 循环
 
@@ -795,24 +816,7 @@ def project_menu(project_dir: str, project_name: str):
                 print(f"  [事件记忆] 生成中...")
                 state = _generate_event_memory(project_dir, state, llm)
 
-            if not is_interrupted():
-                if check_interrupt(name): break
-                print(f"  [{name}] 生成中...")
-                try:
-                    r = agent_fn(state, llm)
-                    for k in keys:
-                        if k in r and r[k]:
-                            state[k] = r[k]
-                            if k == "character_cards":
-                                save_character_cards(project_dir, r[k])
-                            elif k in ("world_setting", "outline", "volume_outline", "detailed_outline"):
-                                save_component(project_dir, k, r[k])
-                    print(f"  ✓ {name} 完成")
-                except KeyboardInterrupt:
-                    print(f"  ⏸ {name} 已中断，已完成步骤已保存。"); reset_interrupted(); break
-                except Exception as e:
-                    print(f"  ✗ {name} 失败: {e}")
-
+            # 章节生成
             if not is_interrupted():
                 state = generate_chapters_interactive(project_dir, state, llm)
             else:
