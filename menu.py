@@ -361,10 +361,11 @@ def generate_chapters_interactive(project_dir, state, llm):
 
         print(f"\n{'─' * 50}\n  生成第 {idx+1}/{chapter_count} 章...")
 
-        # 生成 + 审查 + 重写循环
-        for review_round in range(5):  # 最多5轮
+        # 生成 + 审查 + 重写循环（最多5轮，第5轮自动保存）
+        for review_round in range(5):
+            if review_round >= 4:
+                print(f"  ⚠ 已达最大重写轮次({review_round+1}/5)，本轮将自动保存")
             try:
-                # 清理上一轮残留
                 if review_round == 0:
                     state.pop("review_feedback", None)
 
@@ -411,9 +412,18 @@ def generate_chapters_interactive(project_dir, state, llm):
                 print(f"  {'─'*45}")
 
                 # === 用户快速决定 ===
-                while True:  # 内层菜单循环，防止卡死
+                if review_round >= 4:
+                    # 最后一轮：自动保存
+                    save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
+                                 current_ch.get("volume", 1))
+                    print(f"  ✅ 已达最大轮次，自动保存第{idx+1}章")
+                    break
+
+                menu_iters = 0
+                while menu_iters < 20:  # 内层菜单循环，最多20次防死循环
+                    menu_iters += 1
                     print(f"\n  {'─'*45}")
-                    print(f"  📌 第{idx+1}章 «{ch_title}» {ch_len}字 | 第{review_round+1}轮")
+                    print(f"  📌 第{idx+1}章 «{ch_title}» {ch_len}字 | 第{review_round+1}/5轮")
                     print(f"  {'─'*45}")
                     print(f"  1 — ✓ 满意，保存并继续下一章")
                     print(f"  2 — 🔍 审查评分")
@@ -461,8 +471,10 @@ def generate_chapters_interactive(project_dir, state, llm):
                         if comment: print(f"  📝 {comment[:300]}")
                         if feedback: print(f"  💡 原始建议:\n{feedback[:500]}")
 
-                        # 审查后子菜单
-                        while True:
+                        # 审查后子菜单（最多10次防死循环）
+                        rev_iters = 0
+                        while rev_iters < 10:
+                            rev_iters += 1
                             print(f"\n  审查后操作:")
                             print(f"  A — 接受保存")
                             print(f"  S — 选择建议后重写 (勾选+追加你的意见)")
@@ -492,6 +504,9 @@ def generate_chapters_interactive(project_dir, state, llm):
                                 break
                             else:
                                 print(f"  ⚠ 无效选择")
+                        if rev_iters >= 10:
+                            print(f"  ⚠ 审查菜单迭代超限，自动接受")
+                            c2 = "A"  # 强制接受
                         # 审查子菜单结束 → 决定去向
                         if c2 == "A":
                             c = "1_done"
@@ -499,6 +514,13 @@ def generate_chapters_interactive(project_dir, state, llm):
                             pass  # 继续外层重写循环
                         else:  # B
                             continue  # 回到主菜单
+
+                # 兜底：菜单迭代超限 → 自动保存
+                if menu_iters >= 20:
+                    save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
+                                 current_ch.get("volume", 1))
+                    print(f"  ⚠ 菜单迭代超限，自动保存")
+                    break
 
                 # 内层菜单结束 → 判断去向
                 if c in ("1", "1_done"):
