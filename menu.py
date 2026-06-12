@@ -443,6 +443,61 @@ def generate_chapters_interactive(project_dir, state, llm):
 
 
 # ============================================================
+# 事件记忆生成
+# ============================================================
+
+def _generate_event_memory(project_dir, state, llm):
+    """根据世界观+大纲+细纲+卷纲生成事件记忆"""
+    from langchain_core.messages import SystemMessage, HumanMessage
+    from stream_utils import safe_stream_invoke
+    from tools.schemas import BaseModel, Field
+
+    class EventMemoryTool(BaseModel):
+        thinking: str = Field(description="分析各卷事件脉络")
+        event_memory: str = Field(description="按卷分割的事件记忆。格式：\\n## 卷X：卷名\\n- 主要人物：XXX\\n- 事件：略写...")
+
+    world_setting = state.get("world_setting", "")
+    outline = state.get("outline", "")
+    detailed_outline = state.get("detailed_outline", "")
+    volume_outline = state.get("volume_outline", "")
+
+    if not detailed_outline:
+        print("\n请先生成细纲！")
+        return state
+
+    _print_header("生成事件记忆")
+
+    system = SystemMessage(content=f"""你是小说策划编辑。根据以下文档生成 **事件记忆**。
+
+要求：
+1. 按卷分割，每卷列出该卷所有主要事件
+2. 每条格式: 主要人物：XXX / 事件：一句话概括
+3. 按时间顺序排列，确保前后事件连贯
+4. 语言精炼，每条事件不超过一行
+
+参考：
+【世界观】{world_setting[:500]}
+【大纲】{outline[:800]}
+【卷纲】{volume_outline[:1000]}
+【细纲】{detailed_outline[:2000]}""")
+
+    print("\n正在生成事件记忆...")
+    result, ok = safe_stream_invoke(llm, EventMemoryTool,
+                                     [system, HumanMessage(content="请生成事件记忆。")],
+                                     "📋 生成事件记忆...",
+                                     fallback_key="event_memory")
+    if ok:
+        content = result.event_memory
+    else:
+        content = str(result)
+
+    save_component(project_dir, "event_memory", content)
+    state["event_memory"] = content
+    print(f"\n✓ 事件记忆已生成 ({len(content)} 字) → 事件记忆.md")
+    return state
+
+
+# ============================================================
 # 项目菜单
 # ============================================================
 
@@ -462,6 +517,7 @@ def project_menu(project_dir: str, project_name: str):
             "卷纲": "✓" if state.get("volume_outline") else "○",
             "细纲": "✓" if state.get("detailed_outline") else "○",
             "章节": f"{len(state.get('chapters', []))}章",
+            "事件记忆": "✓" if state.get("event_memory") else "○",
         }
         print(f"\n  状态: {' | '.join(f'{k}:{v}' for k,v in status.items())}")
         print(f"\n{'─' * 50}")
@@ -476,7 +532,8 @@ def project_menu(project_dir: str, project_name: str):
         print(f"{'─' * 50}")
         print("  7 — 一键全流程 (1→2→3→4→5→6)")
         print("  8 — 查看正文     9 — 评审章节")
-        print("  S — 保存所有内容  0 — 返回主菜单")
+        print("  E — 生成事件记忆   S — 保存所有内容")
+        print("  0 — 返回主菜单")
         print(f"{'─' * 50}")
 
         choice = input("\n请选择: ").strip().upper()
@@ -525,6 +582,29 @@ def project_menu(project_dir: str, project_name: str):
                 ("细纲",   run_detailed_outline_agent, ["detailed_outline", "chapter_count"]),
             ]
             for name, agent_fn, keys in steps:
+                if check_interrupt(name): break
+                print(f"  [{name}] 生成中...")
+                try:
+                    r = agent_fn(state, llm)
+                    for k in keys:
+                        if k in r and r[k]:
+                            state[k] = r[k]
+                            if k == "character_cards":
+                                save_character_cards(project_dir, r[k])
+                            elif k in ("world_setting", "outline", "volume_outline", "detailed_outline"):
+                                save_component(project_dir, k, r[k])
+                    print(f"  ✓ {name} 完成")
+                except KeyboardInterrupt:
+                    print(f"  ⏸ {name} 已中断，已完成步骤已保存。"); reset_interrupted(); break
+                except Exception as e:
+                    print(f"  ✗ {name} 失败: {e}")
+
+            # 生成事件记忆
+            if not check_interrupt("事件记忆"):
+                print(f"  [事件记忆] 生成中...")
+                state = _generate_event_memory(project_dir, state, llm)
+
+            if not is_interrupted():
                 if check_interrupt(name): break
                 print(f"  [{name}] 生成中...")
                 try:
@@ -652,6 +732,10 @@ def project_menu(project_dir: str, project_name: str):
                     input(f"\n按回车返回...")
                 elif c != "0":
                     print("无效选择"); input("\n按回车...")
+
+        elif choice == "E":
+            state = _generate_event_memory(project_dir, state, llm)
+            input("\n按回车返回...")
 
         elif choice == "S":
             save_all(state)

@@ -37,6 +37,7 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
     detailed_outline = state.get("detailed_outline", "")
     world_setting = state.get("world_setting", "")
     outline = state.get("outline", "")
+    event_memory = state.get("event_memory", "")
     cards = state.get("character_cards", [])
     chapters = state.get("chapters", [])
 
@@ -61,7 +62,8 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
 
 【世界观】{world_setting[:300]}
 【大纲】{outline[:300]}
-【人物】{chars_summary}{plan_block}
+【人物】{chars_summary}
+【事件记忆(全卷事件时序，确保连贯)】{event_memory[:800]}{plan_block}
 用户需求: {state['user_story']}""")
 
     messages = [system]

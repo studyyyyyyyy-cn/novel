@@ -42,7 +42,10 @@ class NovelState(TypedDict, total=False):
     # 细纲Agent (依赖 world_setting + character_cards + volume_outline)
     detailed_outline: str
 
-    # 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline)
+    # 事件记忆 (依赖 世界观 + 大纲 + 细纲，用于章节生成参考)
+    event_memory: str
+
+    # 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline + event_memory)
     chapter_count: int
     chapter_plan: List[dict]       # 解析后的章纲 [{"index":0,"title_hint":"","volume":1,"plan_text":""}]
     chapters: List[dict]           # [{"index":0, "volume":1, "title":"", "content":""}]

@@ -30,6 +30,7 @@ COMPONENTS = {
     "outline": "大纲.md",
     "volume_outline": "卷纲.md",
     "detailed_outline": "细纲.md",
+    "event_memory": "事件记忆.md",
 }
 
 
