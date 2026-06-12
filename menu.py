@@ -52,7 +52,7 @@ def _parse_suggestions(feedback: str) -> list:
     items = re.findall(r'(\d+)[\.、）\)]\s*(.+?)(?=\n\d+[\.、）\)]|\n*$)', feedback, re.DOTALL)
     result = []
     for num, text in items:
-        text = text.strip().replace('\n', ' ')
+        text = text.strip()
         if len(text) > 5:
             result.append((int(num), text))
     if not result:
