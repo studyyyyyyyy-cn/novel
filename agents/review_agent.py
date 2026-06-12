@@ -1,91 +1,216 @@
 """
-审查层 Agent — 流式输出
+审查 Agent
 
-6维度严苛打分，平均<8退回重写。
+支持所有组件类型的动态审查：
+- outline / worldbuilding / volume_outline / detailed_outline / chapter
+- 自动从 review_criteria/ 加载对应评判标准
 """
+
 from langchain_core.messages import SystemMessage, HumanMessage
 from state import NovelState
-from tools.schemas import ChapterReviewTool
 from stream_utils import safe_stream_invoke
+from review_criteria import load_criteria, get_label
 from logger import get_logger
 
 
-def run_review_agent(state: NovelState, llm=None) -> dict:
-    logger = get_logger()
+class ReviewResult:
+    """审查结果封装"""
+    def __init__(self, scores: dict, avg: float, passed: bool, comment: str, feedback: str):
+        self.scores = scores
+        self.avg = avg
+        self.passed = passed
+        self.comment = comment
+        self.feedback = feedback
+
+    def to_dict(self):
+        return {
+            "scores": self.scores, "avg": round(self.avg, 1),
+            "passed": self.passed, "comment": self.comment, "feedback": self.feedback,
+        }
+
+
+def run_review_agent(state: NovelState, llm=None, review_type: str = "chapter") -> dict:
+    """统一审查入口：根据 review_type 加载对应标准并审查
+
+    Args:
+        state: 项目状态
+        review_type: 审查类型 (outline/worldbuilding/volume_outline/detailed_outline/chapter)
+    """
     from config import create_llm
     review_llm = create_llm()
+    logger = get_logger()
+    label = get_label(review_type)
 
-    chapters = state.get("chapters", [])
-    chapter_idx = state.get("chapter_index", 0)
-    current = [c for c in chapters if c.get("index") == chapter_idx]
-    if not current:
-        return {"review_passed": True, "review_feedback": ""}
+    # 1. 加载评判标准
+    criteria = load_criteria(review_type)
+    if not criteria:
+        return {"review_passed": True, "review_comment": "无评判标准", "review_feedback": ""}
 
-    ch = current[-1]
-    chapter_content = ch.get("content", "")
-    chapter_title = ch.get("title", "")
-    world_setting = state.get("world_setting", "")
-    detailed_outline = state.get("detailed_outline", "")
-    cards = state.get("character_cards", [])
+    # 2. 获取待审查内容
+    content_key = _get_content_key(review_type)
+    content = state.get(content_key, "")
+    if not content:
+        return {"review_passed": True, "review_comment": f"无{label}内容", "review_feedback": ""}
 
-    chars_summary = "\n".join(
-        f"- {c.get('identity','')}_{c.get('name','')}" for c in cards
-    )
+    logger.log("审查Agent", f"审查{label}({len(content)}字)...")
 
-    logger.log("审查Agent", f"审查《{chapter_title}》({len(chapter_content)}字)...")
+    # 3. 构建上下文
+    context = _build_context(state, review_type)
 
-    system = SystemMessage(content=f"""你是极其严苛的出版级编辑。审查《{chapter_title}》，6维度1-10打分。
+    # 4. 动态构建审查 Schema
+    ReviewSchema = _make_review_schema(review_type)
 
-一、钩子-过程-落点: 开篇悬念/过程紧凑/结尾下钩
-二、信息增量与效率: 有效推进/无注水/节奏密度
-三、情绪曲线与爽感: 微情绪单元/爽点兑现/情绪到位
-四、微戏剧结构: 目标冲突/行动反应/局势变化
-五、细节与文笔: 视点清晰/场景演示/无水分
-六、一致性与人工率: 动机合理/无世界观冲突/不似AI所写
+    system = SystemMessage(content=f"""你是极其严苛的出版级编辑，专精于{label}质量审查。
 
-平均<8则 improvement_suggestions 逐项列出修改指令。
+请严格按照以下评判标准进行审查：
 
-【世界观】{world_setting[:400]}
-【细纲】{detailed_outline[:600]}
-【人物】{chars_summary}""")
+{criteria}
 
-    msg = HumanMessage(content=f"审查以下章节:\n\n### {chapter_title}\n{chapter_content[:4000]}\n\n刻薄严厉地打分。")
+{context}
 
-    result, ok = safe_stream_invoke(review_llm, ChapterReviewTool,
+请使用 ReviewTool 逐维度打分并给出改进建议。""")
+
+    msg = HumanMessage(content=f"审查以下{label}内容:\n\n{content[:5000]}\n\n刻薄严厉地逐维度打分。")
+
+    result, ok = safe_stream_invoke(review_llm, ReviewSchema,
                                      [system, msg],
-                                     f"🔍 审查《{chapter_title}》...",
+                                     f"🔍 审查{label}...",
                                      fallback_key="overall_comment")
 
     if ok:
-        scores = [result.hook_score, result.info_score, result.emotion_score,
-                  result.structure_score, result.detail_score, result.consistency_score]
-        avg = sum(scores) / 6.0
+        scores = _extract_scores(result, review_type)
+        avg = sum(scores.values()) / max(len(scores), 1)
         passed = avg >= 8.0
+        comment = getattr(result, "overall_comment", "") or ""
+        feedback = getattr(result, "improvement_suggestions", "") or ""
+        if not passed or not feedback:
+            feedback = comment  # 回退
         logger.log("审查Agent",
-                   f"{'/'.join(str(s) for s in scores)} = {avg:.1f} → {'✓' if passed else '✗退回'}")
+                   f"{'/'.join(str(v) for v in scores.values())} = {avg:.1f} → {'✓' if passed else '✗'}")
         return {
             "review_passed": passed, "review_avg_score": avg,
-            "review_scores": {"hook": scores[0], "info": scores[1], "emotion": scores[2],
-                              "structure": scores[3], "detail": scores[4], "consistency": scores[5]},
-            "review_comment": result.overall_comment,
-            "review_feedback": result.improvement_suggestions if not passed else "",
+            "review_scores": scores,
+            "review_comment": comment, "review_feedback": feedback,
             "current_step": "review_agent",
         }
     else:
-        return _parse_review_result(str(result))
+        text = str(result)
+        return _parse_fallback(text, review_type)
 
 
-def _parse_review_result(text: str) -> dict:
+def review_component(state, component_type, llm=None) -> dict:
+    """便捷函数：审查指定组件并返回结果"""
+    return run_review_agent(state, llm, component_type)
+
+
+# ============================================================
+# 内部辅助
+# ============================================================
+
+def _get_content_key(review_type: str) -> str:
+    mapping = {
+        "outline": "outline",
+        "worldbuilding": "world_setting",
+        "world_setting": "world_setting",
+        "volume_outline": "volume_outline",
+        "detailed_outline": "detailed_outline",
+        "chapter": "chapters",  # 章节特殊处理
+    }
+    return mapping.get(review_type, review_type)
+
+
+def _build_context(state: dict, review_type: str) -> str:
+    """构建审查上下文"""
+    parts = []
+    if review_type != "worldbuilding" and review_type != "world_setting":
+        ws = state.get("world_setting", "")
+        if ws: parts.append(f"【世界观】{ws[:500]}")
+    if review_type not in ("outline", "worldbuilding", "world_setting"):
+        ol = state.get("outline", "")
+        if ol: parts.append(f"【大纲】{ol[:500]}")
+    if review_type not in ("volume_outline", "outline", "worldbuilding", "world_setting"):
+        vo = state.get("volume_outline", "")
+        if vo: parts.append(f"【卷纲】{vo[:500]}")
+    if review_type not in ("detailed_outline", "volume_outline", "outline", "worldbuilding", "world_setting"):
+        dl = state.get("detailed_outline", "")
+        if dl: parts.append(f"【细纲】{dl[:500]}")
+    return "\n".join(parts) if parts else ""
+
+
+def _make_review_schema(review_type: str):
+    """动态创建审查 Schema"""
+    from pydantic import BaseModel, Field
+
+    dims = _get_dimensions(review_type)
+
+    fields = {
+        "thinking": (str, Field(description="逐维度分析质量")),
+        "overall_comment": (str, Field(description="总体评价")),
+        "improvement_suggestions": (str, Field(description="具体改进建议，若不通过必须逐项列出")),
+        "__annotations__": {"thinking": str, "overall_comment": str, "improvement_suggestions": str},
+    }
+    for key, label in dims:
+        fields[key] = (int, Field(description=f"{label} (1-10)", ge=1, le=10))
+        fields["__annotations__"][key] = int
+
+    schema = type(f"Review_{review_type}", (BaseModel,), fields)
+    return schema
+
+
+def _get_dimensions(review_type: str) -> list:
+    """获取各类型的评分维度"""
+    dims = {
+        "outline": [
+            ("hierarchy", "阶层递进清晰度"), ("ceiling", "天花板与地板设计"),
+            ("side_quests", "支线储备量"), ("anti_collapse", "防崩检查点"),
+        ],
+        "worldbuilding": [
+            ("iceberg", "解谜式深度"), ("variety", "玩法多样性"),
+            ("factions", "势力生态"), ("economy", "经济系统抗通胀"),
+        ],
+        "world_setting": [
+            ("iceberg", "解谜式深度"), ("variety", "玩法多样性"),
+            ("factions", "势力生态"), ("economy", "经济系统抗通胀"),
+        ],
+        "volume_outline": [
+            ("rhythm", "卷内节奏密度"), ("hooks", "断章的艺术"),
+            ("emotion_growth", "情感与成长绑定"), ("redundancy", "冗余检测"),
+        ],
+        "detailed_outline": [
+            ("granularity", "可执行颗粒度"), ("continuity", "状态连续性记录"),
+            ("flexibility", "弹性区间"), ("switching", "多线切换标记"),
+        ],
+        "chapter": [
+            ("hook", "钩子-过程-落点"), ("info", "信息增量与效率"),
+            ("emotion", "情绪曲线与爽感"), ("structure", "微戏剧结构"),
+            ("detail", "细节与文笔"), ("consistency", "一致性与人工率"),
+        ],
+    }
+    return dims.get(review_type, dims["chapter"])
+
+
+def _extract_scores(result, review_type: str) -> dict:
+    """从结构化结果提取评分字典"""
+    dims = _get_dimensions(review_type)
+    scores = {}
+    for key, label in dims:
+        val = getattr(result, key, 0)
+        scores[key] = int(val) if val else 5
+    return scores
+
+
+def _parse_fallback(text: str, review_type: str) -> dict:
+    """文本解析回退"""
     import re
-    scores = []
-    for label in ['hook', 'info', 'emotion', 'structure', 'detail', 'consistency']:
-        m = re.search(rf'{label}[^\d]*(\d+)', text, re.IGNORECASE)
-        scores.append(int(m.group(1)) if m else 6)
-    avg = sum(scores) / 6.0
+    dims = _get_dimensions(review_type)
+    scores = {}
+    for key, label in dims:
+        m = re.search(rf'{label}[^\d]*(\d+)', text)
+        scores[key] = int(m.group(1)) if m else 6
+    avg = sum(scores.values()) / max(len(scores), 1)
     return {
         "review_passed": avg >= 8.0, "review_avg_score": avg,
-        "review_scores": dict(zip(['hook','info','emotion','structure','detail','consistency'], scores)),
-        "review_comment": text[:200],
-        "review_feedback": text if avg < 8 else "",
+        "review_scores": scores,
+        "review_comment": text[:200], "review_feedback": text if avg < 8 else "",
         "current_step": "review_agent",
     }

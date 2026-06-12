@@ -443,6 +443,89 @@ def generate_chapters_interactive(project_dir, state, llm):
 
 
 # ============================================================
+# 组件审查菜单
+# ============================================================
+
+def _review_component_menu(project_dir, state, llm):
+    """审查指定组件：动态加载对应评判标准"""
+    from agents.review_agent import run_review_agent
+
+    _print_header("审查组件")
+
+    review_types = [
+        ("worldbuilding", "🌍 世界观"),
+        ("outline", "📋 大纲"),
+        ("volume_outline", "📚 卷纲"),
+        ("detailed_outline", "📝 细纲"),
+    ]
+    print("\n  选择要审查的组件:")
+    for i, (rt, label) in enumerate(review_types, 1):
+        content = state.get(_get_review_key(rt), "")
+        status = f"{len(content)}字" if content else "（空）"
+        print(f"    {i} — {label} {status}")
+    print(f"    0 — 返回")
+
+    c = input("\n  选择: ").strip()
+    if c == "0" or not c.isdigit():
+        return
+    idx = int(c) - 1
+    if not (0 <= idx < len(review_types)):
+        return
+
+    rt, label = review_types[idx]
+    content = state.get(_get_review_key(rt), "")
+    if not content:
+        print(f"\n  {label}内容为空，请先生成！")
+        return
+
+    print(f"\n  正在审查{label}（自动加载对应评判标准）...")
+    result = run_review_agent(state, llm, review_type=rt)
+
+    scores = result.get("review_scores", {})
+    avg = result.get("review_avg_score", 0)
+    passed = result.get("review_passed", False)
+    comment = result.get("review_comment", "")
+    feedback = result.get("review_feedback", "")
+
+    print(f"\n  {'='*50}")
+    print(f"  🔍 {label}审查结果")
+    print(f"  {'='*50}")
+    for key, val in scores.items():
+        bar = "█" * max(val, 1) + "░" * (10 - max(val, 1))
+        label_map = {
+            # 大纲
+            "hierarchy": "阶层递进", "ceiling": "天花板地板", "side_quests": "支线储备", "anti_collapse": "防崩检查",
+            # 世界观
+            "iceberg": "解谜深度", "variety": "玩法多样", "factions": "势力生态", "economy": "经济抗通胀",
+            # 卷纲
+            "rhythm": "节奏密度", "hooks": "断章艺术", "emotion_growth": "情感成长", "redundancy": "冗余检测",
+            # 细纲
+            "granularity": "颗粒度", "continuity": "状态连续", "flexibility": "弹性区间", "switching": "多线切换",
+            # 章节
+            "hook": "钩子落点", "info": "信息增量", "emotion": "情绪曲线", "structure": "戏剧结构",
+            "detail": "细节文笔", "consistency": "一致性",
+        }
+        display = label_map.get(key, key)
+        print(f"  {display:14s} [{bar}] {val}/10")
+    print(f"  {'─'*50}")
+    print(f"  平均分: {avg:.1f}  →  {'✓ 达标(≥8)' if passed else '✗ 需改进(<8)'}")
+    if comment: print(f"  📝 {comment[:400]}")
+    if feedback: print(f"  💡 {feedback[:500]}")
+
+    if not passed:
+        save = input(f"\n  是否将改进建议保存为审查反馈.md？[Y/n] ").strip().lower()
+        if save != "n":
+            from project_manager import save_component
+            save_component(project_dir, "review_feedback",
+                           f"# {label}审查反馈\n\n评分: {avg:.1f}\n\n{feedback}")
+            print(f"  ✓ 已保存到 review_feedback.md")
+
+
+def _get_review_key(rt: str) -> str:
+    return {"worldbuilding": "world_setting"}.get(rt, rt)
+
+
+# ============================================================
 # 事件记忆生成
 # ============================================================
 
@@ -532,8 +615,8 @@ def project_menu(project_dir: str, project_name: str):
         print(f"{'─' * 50}")
         print("  7 — 一键全流程 (1→2→3→4→5→6)")
         print("  8 — 查看正文     9 — 评审章节")
-        print("  E — 生成事件记忆   S — 保存所有内容")
-        print("  0 — 返回主菜单")
+        print("  R — 审查组件(选类型)  E — 生成事件记忆")
+        print("  S — 保存所有内容       0 — 返回主菜单")
         print(f"{'─' * 50}")
 
         choice = input("\n请选择: ").strip().upper()
@@ -732,6 +815,10 @@ def project_menu(project_dir: str, project_name: str):
                     input(f"\n按回车返回...")
                 elif c != "0":
                     print("无效选择"); input("\n按回车...")
+
+        elif choice == "R":
+            _review_component_menu(project_dir, state, llm)
+            input("\n按回车返回...")
 
         elif choice == "E":
             state = _generate_event_memory(project_dir, state, llm)
