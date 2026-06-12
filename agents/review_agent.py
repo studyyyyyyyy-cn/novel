@@ -144,23 +144,19 @@ def _build_context(state: dict, review_type: str) -> str:
 
 
 def _make_review_schema(review_type: str):
-    """动态创建审查 Schema"""
-    from pydantic import BaseModel, Field
+    """动态创建审查 Schema (pydantic v2 create_model)"""
+    from pydantic import create_model, Field
 
     dims = _get_dimensions(review_type)
-
     fields = {
         "thinking": (str, Field(description="逐维度分析质量")),
         "overall_comment": (str, Field(description="总体评价")),
         "improvement_suggestions": (str, Field(description="具体改进建议，若不通过必须逐项列出")),
-        "__annotations__": {"thinking": str, "overall_comment": str, "improvement_suggestions": str},
     }
     for key, label in dims:
         fields[key] = (int, Field(description=f"{label} (1-10)", ge=1, le=10))
-        fields["__annotations__"][key] = int
 
-    schema = type(f"Review_{review_type}", (BaseModel,), fields)
-    return schema
+    return create_model(f"Review_{review_type}", **fields)
 
 
 def _get_dimensions(review_type: str) -> list:
@@ -200,8 +196,13 @@ def _extract_scores(result, review_type: str) -> dict:
     dims = _get_dimensions(review_type)
     scores = {}
     for key, label in dims:
-        val = getattr(result, key, 0)
-        scores[key] = int(val) if val else 5
+        try:
+            val = getattr(result, key, 5)
+            if isinstance(val, tuple):
+                val = val[0] if val else 5
+            scores[key] = int(val) if val else 5
+        except (TypeError, ValueError):
+            scores[key] = 5
     return scores
 
 
