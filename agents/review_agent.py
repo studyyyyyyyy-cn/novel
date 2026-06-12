@@ -68,7 +68,13 @@ def run_review_agent(state: NovelState, llm=None, review_type: str = "chapter") 
 
 {context}
 
-请使用 ReviewTool 逐维度打分并给出改进建议。""")
+请使用 ReviewTool 逐维度打分。
+
+**关键要求 — improvement_suggestions 字段格式：**
+- 必须以编号列表给出改进建议，格式为：1.xxx\n2.xxx\n3.xxx
+- 优先级越高的建议排在越前面（第1条是最重要的）
+- 每条建议一行，具体可执行，不要模糊描述
+- 至少给出3条，最多8条""")
 
     msg = HumanMessage(content=f"审查以下{label}内容:\n\n{content[:5000]}\n\n刻薄严厉地逐维度打分。")
 

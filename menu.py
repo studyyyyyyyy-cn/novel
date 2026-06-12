@@ -41,6 +41,72 @@ def _show_content(title: str, content: str, max_lines: int = 25):
     if len(lines) > max_lines:
         print(f"... [共 {len(lines)} 行，显示前 {max_lines} 行]")
 
+def _parse_suggestions(feedback: str) -> list:
+    """解析审查反馈中的编号建议，返回 [(序号, 内容), ...]"""
+    import re
+    items = re.findall(r'(\d+)[\.、）\)]\s*(.+?)(?=\n\d+[\.、）\)]|\n*$)', feedback, re.DOTALL)
+    result = []
+    for num, text in items:
+        text = text.strip().replace('\n', ' ')
+        if len(text) > 5:
+            result.append((int(num), text))
+    if not result:
+        # 按行拆分
+        lines = [l.strip() for l in feedback.split('\n') if l.strip() and len(l.strip()) > 10]
+        result = [(i+1, l) for i, l in enumerate(lines[:8])]
+    return result
+
+
+def _select_suggestions(feedback: str) -> str:
+    """让用户选择保留哪些建议，并可追加自己的意见"""
+    items = _parse_suggestions(feedback)
+    if not items:
+        print(f"\n  未解析到编号建议，使用全文。")
+        extra = input(f"  附加意见（回车跳过）: ").strip()
+        return (feedback + "\n" + extra) if extra else feedback
+
+    print(f"\n  📋 AI 建议列表 (优先级从高到低):")
+    print(f"  {'─'*45}")
+    for num, text in items:
+        print(f"  [{num}] {text[:100]}")
+    print(f"  {'─'*45}")
+    print(f"  输入要保留的建议编号（如: 1,3,5 或 all 或 1-4）")
+    print(f"  输入 0 清空所有，直接回车 = 保留全部")
+    choice = input(f"  👉 选择: ").strip()
+
+    selected = []
+    if choice == "0":
+        selected = []
+    elif choice == "" or choice.lower() == "all":
+        selected = [text for _, text in items]
+    else:
+        # 解析范围
+        import re
+        nums = set()
+        for part in choice.split(','):
+            part = part.strip()
+            if '-' in part:
+                a, b = part.split('-', 1)
+                nums.update(range(int(a.strip()), int(b.strip()) + 1))
+            elif part.isdigit():
+                nums.add(int(part))
+        selected = [text for num, text in items if num in nums]
+
+    # 追加用户自己的意见
+    print(f"\n  已选 {len(selected)} 条建议。")
+    extra = input(f"  追加自己的意见（回车跳过）: ").strip()
+    if extra:
+        selected.append(f"（用户补充）{extra}")
+
+    if not selected:
+        print(f"  ⚠ 未选任何建议！")
+        return ""
+
+    result = "\n".join(f"{i+1}. {t}" for i, t in enumerate(selected))
+    print(f"  ✓ 共 {len(selected)} 条建议将发送给 Agent")
+    return result
+
+
 def _input_multiline(prompt: str = "请输入（空行结束）: ") -> str:
     print(prompt)
     lines = []
@@ -372,42 +438,44 @@ def generate_chapters_interactive(project_dir, state, llm):
                         print(f"  {'─'*50}")
                         print(f"  平均分: {avg:.1f}  {'✓ 达标' if avg >= 8 else '✗ 未达标'}")
                         if comment: print(f"  📝 {comment[:300]}")
-                        if feedback: print(f"  💡 建议:\n{feedback[:500]}")
+                        if feedback: print(f"  💡 原始建议:\n{feedback[:500]}")
 
-                        # 审查后子菜单（也循环直到有效选择）
+                        # 审查后子菜单
                         while True:
                             print(f"\n  审查后操作:")
-                            print(f"  A — 接受保存  R — 按AI建议重写")
-                            if feedback:
-                                print(f"  E — 修改建议后重写")
+                            print(f"  A — 接受保存")
+                            print(f"  S — 选择建议后重写 (勾选+追加你的意见)")
+                            print(f"  R — 直接使用全部AI建议重写")
                             print(f"  B — 返回上级菜单(不改动)")
-                            c2 = input(f"  👉 选择 [A/R{'/E' if feedback else ''}/B]: ").strip().upper()
+                            c2 = input(f"  👉 选择 [A/S/R/B]: ").strip().upper()
 
                             if c2 == "A":
                                 save_chapter(project_dir, idx, ch_title, current_ch.get("content", ""),
                                              current_ch.get("volume", 1))
-                                print(f"  ✅ 已保存"); break  # 跳出审查子菜单
+                                print(f"  ✅ 已保存"); break
+                            elif c2 == "S":
+                                # 选择建议
+                                selected = _select_suggestions(feedback) if feedback else ""
+                                if not selected:
+                                    print(f"  ⚠ 未选择任何建议，返回菜单")
+                                    continue
+                                state["review_feedback"] = selected
+                                print(f"  🔄 使用选中的建议重新生成...")
+                                break
                             elif c2 == "R":
-                                state["review_feedback"] = feedback or "请全面提升本章质量，增强可读性和文学性。"
-                                state.pop("review_feedback", None)  # 先清再设
-                                state["review_feedback"] = feedback or "请全面提升本章质量，增强可读性和文学性。"
-                                print(f"  🔄 将使用AI建议重新生成...")
-                                break  # 跳出审查子菜单，进入外层重写循环
-                            elif c2 == "E" and feedback:
-                                edited = _input_multiline("输入修改后的建议 (空行结束，回车=保留原建议): ")
-                                state["review_feedback"] = edited.strip() or feedback
-                                print(f"  🔄 将使用修改后的建议重新生成...")
+                                state["review_feedback"] = feedback or "请全面提升本章质量。"
+                                print(f"  🔄 使用全部AI建议重新生成...")
                                 break
                             elif c2 == "B":
                                 print(f"  ↩ 返回")
-                                break  # 回到上一级菜单（不改变任何状态）
+                                break
                             else:
-                                print(f"  ⚠ 无效选择，请重新输入")
+                                print(f"  ⚠ 无效选择")
                         # 审查子菜单结束 → 决定去向
                         if c2 == "A":
-                            c = "1_done"  # 触发外层保存逻辑
-                        elif c2 in ("R", "E"):
-                            pass  # 保持c不变，外层继续循环重写
+                            c = "1_done"
+                        elif c2 in ("S", "R"):
+                            pass  # 继续外层重写循环
                         else:  # B
                             continue  # 回到主菜单
 
@@ -513,12 +581,52 @@ def _review_component_menu(project_dir, state, llm):
     if feedback: print(f"  💡 {feedback[:500]}")
 
     if not passed:
-        save = input(f"\n  是否将改进建议保存为审查反馈.md？[Y/n] ").strip().lower()
-        if save != "n":
+        print(f"\n  是否需要基于建议重新生成？")
+        print(f"  S — 选择/编辑建议后重写")
+        print(f"  N — 仅保存建议到文件，不重写")
+        act = input(f"  👉 选择 [S/N]: ").strip().upper()
+        if act == "S":
+            selected = _select_suggestions(feedback)
+            if selected:
+                state["review_feedback"] = selected
+                # 触发对应 agent 重写
+                if rt == "worldbuilding":
+                    from agents.worldbuilding_agent import run_worldbuilding_agent
+                    r = run_worldbuilding_agent(state, llm)
+                    ws = r.get("world_setting", "")
+                    if ws:
+                        save_component(project_dir, "world_setting", ws)
+                        state["world_setting"] = ws
+                        print(f"  ✓ 世界观已重新生成")
+                elif rt == "outline":
+                    from agents.outline_agent import run_outline_agent
+                    r = run_outline_agent(state, llm)
+                    ol = r.get("outline", "")
+                    if ol:
+                        save_component(project_dir, "outline", ol)
+                        state["outline"] = ol
+                        print(f"  ✓ 大纲已重新生成")
+                elif rt == "volume_outline":
+                    from agents.volume_outline_agent import run_volume_outline_agent
+                    r = run_volume_outline_agent(state, llm)
+                    vo = r.get("volume_outline", "")
+                    if vo:
+                        save_component(project_dir, "volume_outline", vo)
+                        state["volume_outline"] = vo
+                        print(f"  ✓ 卷纲已重新生成")
+                elif rt == "detailed_outline":
+                    from agents.detailed_outline_agent import run_detailed_outline_agent
+                    r = run_detailed_outline_agent(state, llm)
+                    dl = r.get("detailed_outline", "")
+                    if dl:
+                        save_component(project_dir, "detailed_outline", dl)
+                        state["detailed_outline"] = dl
+                        print(f"  ✓ 细纲已重新生成")
+        else:
             from project_manager import save_component
             save_component(project_dir, "review_feedback",
                            f"# {label}审查反馈\n\n评分: {avg:.1f}\n\n{feedback}")
-            print(f"  ✓ 已保存到 review_feedback.md")
+            print(f"  ✓ 建议已保存到 review_feedback.md")
 
 
 def _get_review_key(rt: str) -> str:
