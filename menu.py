@@ -32,15 +32,19 @@ def _print_header(title: str):
     print(f"  {title}")
     print("=" * 55)
 
-def _show_content(title: str, content: str, max_lines: int = 25):
+def _show_content(title: str, content: str, max_lines: int = 0):
+    """显示内容。max_lines=0 表示全部显示"""
     print(f"\n{'─' * 50}")
     print(f"  {title}  ({len(content)} 字)")
     print(f"{'─' * 50}")
     lines = content.split("\n")
-    for line in lines[:max_lines]:
-        print(line)
-    if len(lines) > max_lines:
+    if max_lines > 0 and len(lines) > max_lines:
+        for line in lines[:max_lines]:
+            print(line)
         print(f"... [共 {len(lines)} 行，显示前 {max_lines} 行]")
+    else:
+        for line in lines:
+            print(line)
 
 def _parse_suggestions(feedback: str) -> list:
     """解析审查反馈中的编号建议，返回 [(序号, 内容), ...]"""
@@ -69,7 +73,7 @@ def _select_suggestions(feedback: str) -> str:
     print(f"\n  📋 AI 建议列表 (优先级从高到低):")
     print(f"  {'─'*45}")
     for num, text in items:
-        print(f"  [{num}] {text[:100]}")
+        print(f"  [{num}] {text}")
     print(f"  {'─'*45}")
     print(f"  输入要保留的建议编号（如: 1,3,5 或 all 或 1-4）")
     print(f"  输入 0 清空所有，直接回车 = 保留全部")
@@ -161,8 +165,8 @@ def _run_review_and_decide(project_dir, state, component_key, component_name, co
         print(f"  {key:16s} [{bar}] {val}/10")
     print(f"  {'─'*50}")
     print(f"  平均分: {avg:.1f}  →  {'✓ 达标' if avg >= 8 else '✗ 需改进'}")
-    if comment: print(f"  📝 {comment[:300]}")
-    if feedback: print(f"  💡 AI建议:\n{feedback[:500]}")
+    if comment: print(f"  📝 {comment}")
+    if feedback: print(f"  💡 AI建议:\n{feedback}")
 
     # 统一决定菜单
     while True:
@@ -318,7 +322,7 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
                     break
             elif c == "5":
                 print(f"\n当前新版{component_name}:")
-                print(new_content[:2000])
+                print(new_content)
                 edited = _input_multiline("\n请输入修改后的内容（空行结束）: ")
                 if edited.strip():
                     save_component(project_dir, component_key, edited)
@@ -603,8 +607,8 @@ def generate_chapters_interactive(project_dir, state, llm):
                             print(f"  {label:20s} [{bar}] {v}/10")
                         print(f"  {'─'*50}")
                         print(f"  平均分: {avg:.1f}  {'✓ 达标' if avg >= 8 else '✗ 未达标'}")
-                        if comment: print(f"  📝 {comment[:300]}")
-                        if feedback: print(f"  💡 原始建议:\n{feedback[:500]}")
+                        if comment: print(f"  📝 {comment}")
+                        if feedback: print(f"  💡 原始建议:\n{feedback}")
 
                         # 审查后子菜单（最多10次防死循环）
                         rev_iters = 0
@@ -755,8 +759,8 @@ def _review_component_menu(project_dir, state, llm):
         print(f"  {display:14s} [{bar}] {val}/10")
     print(f"  {'─'*50}")
     print(f"  平均分: {avg:.1f}  →  {'✓ 达标(≥8)' if passed else '✗ 需改进(<8)'}")
-    if comment: print(f"  📝 {comment[:400]}")
-    if feedback: print(f"  💡 {feedback[:500]}")
+    if comment: print(f"  📝 {comment}")
+    if feedback: print(f"  💡 {feedback}")
 
     while True:
         print(f"\n  审查后操作:")
@@ -1080,7 +1084,7 @@ def project_menu(project_dir: str, project_name: str):
                     print(f"  {'─'*50}")
                     print(f"  平均分: {avg:.1f}  →  {'✓ 通过 (≥8)' if passed else '✗ 不通过 (<8)'}")
                     if not passed:
-                        print(f"\n  改进建议:\n{r.get('review_feedback','无')[:800]}")
+                        print(f"\n  改进建议:\n{r.get('review_feedback','无')}")
                     input(f"\n按回车返回...")
                 elif c != "0":
                     print("无效选择"); input("\n按回车...")
