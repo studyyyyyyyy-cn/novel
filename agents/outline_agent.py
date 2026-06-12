@@ -12,9 +12,29 @@ def run_outline_agent(state: NovelState, llm) -> dict:
     logger = get_logger()
     logger.log("大纲Agent", "流式生成中...")
 
-    system = SystemMessage(content=f"""你是资深小说作家。使用 OutlineTool 生成故事大纲。
+    old_content = state.get("outline", "")
+    review_feedback = state.get("review_feedback", "")
 
-按以下结构展开（可根据故事需要增删模块，不必拘泥）：
+    if review_feedback and old_content:
+        # 修改模式
+        system = SystemMessage(content=f"""你是资深小说作家。你需要在已有大纲基础上修改（而非重写）。
+
+需要修改的原文：
+---
+{old_content[:2000]}
+---
+
+请根据以下修改意见直接修改：
+
+{review_feedback}
+
+用户需求：{state['user_story']}""")
+        state["review_feedback"] = ""
+        human_msg = "请在原文基础上修改大纲，输出修改后的完整版本。"
+    else:
+        system = SystemMessage(content=f"""你是资深小说作家。使用 OutlineTool 生成故事大纲。
+
+按以下结构展开（可根据故事需要增删模块）：
 - 主线情节：起承转合四个阶段的概要
 - 核心冲突：主要矛盾及升级路径
 - 情感线：关键关系的发展节点
@@ -26,9 +46,10 @@ def run_outline_agent(state: NovelState, llm) -> dict:
 篇幅根据故事复杂度自行决定，后续可随时通过编辑模式扩写补充。
 
 用户需求：{state['user_story']}""")
+        human_msg = "请生成故事大纲。"
 
     result, ok = safe_stream_invoke(llm, OutlineTool,
-                                     [system, HumanMessage(content="请生成故事大纲。")],
+                                     [system, HumanMessage(content=human_msg)],
                                      "📋 大纲Agent 生成中...",
                                      fallback_key="outline")
     outline = result.outline if ok else str(result)

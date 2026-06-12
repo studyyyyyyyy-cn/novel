@@ -70,12 +70,34 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
     if prev_content:
         messages.append(HumanMessage(content=f"【上一章结尾】\n...{prev_content}"))
 
+    # 获取上一版内容（用于修改而非重写）
+    prev_version = ""
+    prev_ch = next((c for c in chapters if c["index"] == chapter_idx), None)
+    if prev_ch:
+        prev_version = prev_ch.get("content", "")
+
     review_feedback = state.get("review_feedback", "")
     if review_feedback:
-        messages.append(HumanMessage(content=f"⚠ 上一版未通过审查，必须逐条改进:\n\n{review_feedback}"))
-        state["review_feedback"] = ""
+        if prev_version:
+            # 有建议 + 有旧版 → 在旧版基础上修改
+            messages.append(HumanMessage(content=f"""以下是需要修改的原文：
 
-    messages.append(HumanMessage(content=f"撰写第{chapter_idx+1}章，3000字左右。"))
+---
+{prev_version[:3000]}
+---
+
+请根据以下修改意见，在原文基础上直接修改（保留好的部分，只改动需要改进的地方）：
+
+{review_feedback}
+
+请输出修改后的完整章节。"""))
+        else:
+            # 有建议但无旧版 → 按建议重写
+            messages.append(HumanMessage(content=f"请根据以下要求撰写:\n\n{review_feedback}"))
+        state["review_feedback"] = ""
+        messages.append(HumanMessage(content=f"输出第{chapter_idx+1}章的完整内容，3000字左右。"))
+    else:
+        messages.append(HumanMessage(content=f"撰写第{chapter_idx+1}章，3000字左右。"))
 
     chapter_title = f"第{chapter_idx+1}章"
     chapter_content = ""
