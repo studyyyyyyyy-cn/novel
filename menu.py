@@ -2,8 +2,8 @@
 交互式菜单系统
 
 依赖链:
-  世界观  ← user_story + 大纲(如有)
-  大纲    ← user_story
+  世界观  ← user_story
+  大纲    ← user_story + 世界观(如有)
   人物    ← 世界观 + 大纲
   卷纲    ← 世界观 + 大纲 + 人物 (≥2卷)
   细纲    ← 世界观 + 人物 + 卷纲
@@ -892,8 +892,8 @@ def project_menu(project_dir: str, project_name: str):
         print(f"\n{'─' * 50}")
         print("  依赖链: 世界观/大纲 → 人物 → 卷纲 → 细纲 → 事件记忆 → 正文")
         print(f"{'─' * 50}")
-        print("  1 — 世界观编辑    (← user_story + 大纲)")
-        print("  2 — 大纲编辑      (← user_story)")
+        print("  1 — 世界观编辑    (← user_story)")
+        print("  2 — 大纲编辑      (← user_story + 世界观)")
         print("  3 — 人物编辑      (← 世界观 + 大纲)")
         print("  4 — 卷纲编辑      (← 世界观 + 大纲 + 人物)")
         print("  5 — 细纲编辑      (← 世界观 + 人物 + 卷纲)")

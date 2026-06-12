@@ -12,11 +12,12 @@ def run_outline_agent(state: NovelState, llm) -> dict:
     logger = get_logger()
     logger.log("大纲Agent", "流式生成中...")
 
+    world_setting = state.get("world_setting", "")
+    ws_hint = f"\n【世界观设定，确保大纲与之一致】\n{world_setting[:800]}" if world_setting else ""
     old_content = state.get("outline", "")
     review_feedback = state.get("review_feedback", "")
 
     if review_feedback and old_content:
-        # 修改模式
         system = SystemMessage(content=f"""你是资深小说作家。你需要在已有大纲基础上修改（而非重写）。
 
 需要修改的原文：
@@ -28,7 +29,7 @@ def run_outline_agent(state: NovelState, llm) -> dict:
 
 {review_feedback}
 
-用户需求：{state['user_story']}""")
+用户需求：{state['user_story']}{ws_hint}""")
         state["review_feedback"] = ""
         human_msg = "请在原文基础上修改大纲，输出修改后的完整版本。"
     else:
@@ -45,7 +46,7 @@ def run_outline_agent(state: NovelState, llm) -> dict:
 
 篇幅根据故事复杂度自行决定，后续可随时通过编辑模式扩写补充。
 
-用户需求：{state['user_story']}""")
+用户需求：{state['user_story']}{ws_hint}""")
         human_msg = "请生成故事大纲。"
 
     result, ok = safe_stream_invoke(llm, OutlineTool,
