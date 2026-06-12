@@ -158,23 +158,35 @@ def _run_review_and_decide(project_dir, state, component_key, component_name, co
     if comment: print(f"  📝 {comment[:300]}")
     if feedback: print(f"  💡 {feedback[:400]}")
 
-    print(f"\n  审查后决定:")
-    print(f"  1 — 保存（接受当前版本）")
-    print(f"  2 — 选择建议后重写")
-    print(f"  0 — 放弃（保留旧版）")
-    c = input(f"  👉 选择: ").strip()
-    if c == "2" and feedback:
-        selected = _select_suggestions(feedback)
-        if selected:
-            state["review_feedback"] = selected
-            print(f"  🔄 将使用选中建议重新生成...")
-            # 不在这里重写，返回后由上层处理
-    elif c == "1":
-        save_component(project_dir, component_key, content)
-        state[component_key] = content
-        print(f"  ✓ 已保存")
-    else:
-        print(f"  ✗ 放弃修改")
+    while True:
+        print(f"\n  审查后决定:")
+        print(f"  1 — 保存（接受当前版本）")
+        if feedback:
+            print(f"  2 — 选择建议后重写")
+        print(f"  3 — 自行输入修改意见后重写")
+        print(f"  0 — 放弃（保留旧版）/ 返回")
+        c = input(f"  👉 选择: ").strip()
+        if c == "1":
+            save_component(project_dir, component_key, content)
+            state[component_key] = content
+            print(f"  ✓ 已保存"); return
+        elif c == "2" and feedback:
+            selected = _select_suggestions(feedback)
+            if selected:
+                state["review_feedback"] = selected
+                return  # 返回后由 edit_mode 触发重写
+            continue  # 未选任何建议，回到菜单
+        elif c == "3":
+            note = input(f"  ✏️ 修改意见: ").strip()
+            if note:
+                state["review_feedback"] = note
+                return
+            print(f"  ⚠ 意见为空")
+            continue
+        elif c == "0":
+            return
+        else:
+            print(f"  ⚠ 无效选择")
 
 
 # ============================================================
@@ -224,7 +236,21 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
                     print(f"✗ 已放弃。"); break
                 elif confirm == "r" and review_type:
                     _run_review_and_decide(project_dir, state, component_key, component_name, new_content, review_type, llm)
-                    break
+                    if state.get("review_feedback"):
+                        print(f"\n  🔄 正在根据审查建议重新生成...")
+                        try:
+                            result2 = agent_fn(state, llm)
+                            v2 = result2.get(component_key, "")
+                            if v2:
+                                new_content = v2
+                                state[component_key] = v2
+                                print(f"  ✓ 重新生成完成（{len(v2)} 字）")
+                                save_component(project_dir, component_key, v2)
+                        except Exception as e:
+                            print(f"  ⚠ 重写失败: {e}")
+                        state.pop("review_feedback", None)
+                    else:
+                        break
                 elif confirm == "e":
                     edited = _input_multiline("请输入修改后的内容（空行结束）: ")
                     if edited.strip():
@@ -263,7 +289,22 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
             elif c == "4": _show_content(f"新版 {component_name}", new_content); input("\n按回车...")
             elif c == "r" and review_type:
                 _run_review_and_decide(project_dir, state, component_key, component_name, new_content, review_type, llm)
-                break
+                if state.get("review_feedback"):
+                    # 用户选了重写，回到Agent重新生成
+                    state[component_key] = old_content  # 暂存旧版
+                    print(f"\n  🔄 正在根据审查建议重新生成...")
+                    try:
+                        result2 = agent_fn(state, llm)
+                        v2 = result2.get(component_key, "")
+                        if v2:
+                            new_content = v2
+                            state[component_key] = v2
+                            print(f"  ✓ 重新生成完成（{len(v2)} 字）")
+                    except Exception as e:
+                        print(f"  ⚠ 重写失败: {e}")
+                    state.pop("review_feedback", None)
+                else:
+                    break
             elif c == "5":
                 print(f"\n当前新版{component_name}:")
                 print(new_content[:2000])
@@ -706,53 +747,70 @@ def _review_component_menu(project_dir, state, llm):
     if comment: print(f"  📝 {comment[:400]}")
     if feedback: print(f"  💡 {feedback[:500]}")
 
-    if not passed:
-        print(f"\n  是否需要基于建议重新生成？")
-        print(f"  S — 选择/编辑建议后重写")
-        print(f"  N — 仅保存建议到文件，不重写")
-        act = input(f"  👉 选择 [S/N]: ").strip().upper()
-        if act == "S":
+    while True:
+        print(f"\n  审查后操作:")
+        print(f"  1 — 接受（不做修改）")
+        if feedback:
+            print(f"  2 — 选择建议后重写")
+        print(f"  3 — 自行输入意见后重写")
+        print(f"  0 — 返回")
+        act = input(f"  👉 选择: ").strip()
+        if act == "1" or act == "0":
+            break
+        elif act == "2" and feedback:
             selected = _select_suggestions(feedback)
             if selected:
                 state["review_feedback"] = selected
                 # 触发对应 agent 重写
-                if rt == "worldbuilding":
+                agent_map = {
+                    "worldbuilding": ("world_setting", run_worldbuilding_agent),
+                    "outline": ("outline", run_outline_agent),
+                    "volume_outline": ("volume_outline", run_volume_outline_agent),
+                    "detailed_outline": ("detailed_outline", run_detailed_outline_agent),
+                }
+                if rt in agent_map:
                     from agents.worldbuilding_agent import run_worldbuilding_agent
-                    r = run_worldbuilding_agent(state, llm)
-                    ws = r.get("world_setting", "")
-                    if ws:
-                        save_component(project_dir, "world_setting", ws)
-                        state["world_setting"] = ws
-                        print(f"  ✓ 世界观已重新生成")
-                elif rt == "outline":
                     from agents.outline_agent import run_outline_agent
-                    r = run_outline_agent(state, llm)
-                    ol = r.get("outline", "")
-                    if ol:
-                        save_component(project_dir, "outline", ol)
-                        state["outline"] = ol
-                        print(f"  ✓ 大纲已重新生成")
-                elif rt == "volume_outline":
                     from agents.volume_outline_agent import run_volume_outline_agent
-                    r = run_volume_outline_agent(state, llm)
-                    vo = r.get("volume_outline", "")
-                    if vo:
-                        save_component(project_dir, "volume_outline", vo)
-                        state["volume_outline"] = vo
-                        print(f"  ✓ 卷纲已重新生成")
-                elif rt == "detailed_outline":
                     from agents.detailed_outline_agent import run_detailed_outline_agent
-                    r = run_detailed_outline_agent(state, llm)
-                    dl = r.get("detailed_outline", "")
-                    if dl:
-                        save_component(project_dir, "detailed_outline", dl)
-                        state["detailed_outline"] = dl
-                        print(f"  ✓ 细纲已重新生成")
+                    key, agent_fn = agent_map[rt]
+                    print(f"  🔄 正在重新生成...")
+                    r = agent_fn(state, llm)
+                    v = r.get(key, "")
+                    if v:
+                        save_component(project_dir, key, v)
+                        state[key] = v
+                        print(f"  ✓ {label}已重新生成（{len(v)}字）")
+                state.pop("review_feedback", None)
+                break
+        elif act == "3":
+            note = input(f"  ✏️ 修改意见: ").strip()
+            if note:
+                state["review_feedback"] = note
+                agent_map = {
+                    "worldbuilding": ("world_setting", None),
+                    "outline": ("outline", None),
+                    "volume_outline": ("volume_outline", None),
+                    "detailed_outline": ("detailed_outline", None),
+                }
+                if rt in agent_map:
+                    from agents.worldbuilding_agent import run_worldbuilding_agent
+                    from agents.outline_agent import run_outline_agent
+                    from agents.volume_outline_agent import run_volume_outline_agent
+                    from agents.detailed_outline_agent import run_detailed_outline_agent
+                    agent_fn = {"worldbuilding": run_worldbuilding_agent, "outline": run_outline_agent,
+                                "volume_outline": run_volume_outline_agent, "detailed_outline": run_detailed_outline_agent}[rt]
+                    key = agent_map[rt][0]
+                    r = agent_fn(state, llm)
+                    v = r.get(key, "")
+                    if v:
+                        save_component(project_dir, key, v)
+                        state[key] = v
+                        print(f"  ✓ {label}已重新生成（{len(v)}字）")
+                state.pop("review_feedback", None)
+                break
         else:
-            from project_manager import save_component
-            save_component(project_dir, "review_feedback",
-                           f"# {label}审查反馈\n\n评分: {avg:.1f}\n\n{feedback}")
-            print(f"  ✓ 建议已保存到 review_feedback.md")
+            print(f"  ⚠ 无效选择")
 
 
 def _get_review_key(rt: str) -> str:
