@@ -2,10 +2,8 @@
 LangGraph 状态图 — 六层架构
 
 L1 输入层  → L2 规划层 → L3 分发层 → L4 Agents层 → L5 Replan层 → L6 输出层
-                                            ↑                    │
-                                            └──── 未完成循环 ─────┘
 
-9 节点 + 2 条件路由
+10 节点 + 2 条件路由
 """
 
 from functools import partial
@@ -52,13 +50,15 @@ def route_after_distribution(
             elif t == "volume_outline":  return "volume_outline_agent"
             elif t == "detailed_outline": return "detailed_outline_agent"
             elif t == "chapter":         return "chapter_agent"
+    from logger import get_logger
+    get_logger().log("分发层", "⚠ 无 pending plan，使用默认路由(chapter_agent)")
     return "chapter_agent"
 
 
 def route_after_replan(
     state: NovelState
 ) -> Literal["distribution_layer", "output_layer"]:
-    """L5 Replan层后：判断是否还有未完成的 plan"""
+    """L5 Replan 后：检查是否所有 plan 都已完成(done)"""
     plans = state.get("plans", [])
     all_done = all(p.get("status") == "done" for p in plans)
     if all_done:
@@ -97,16 +97,10 @@ def build_novel_graph(llm):
     # 边：六层架构流水线
     # ========================================================
 
-    # L1: START → input_layer
     builder.add_edge(START, "input_layer")
-
-    # L1 → L2: input_layer → planning_layer
     builder.add_edge("input_layer", "planning_layer")
-
-    # L2 → L3: planning_layer → distribution_layer
     builder.add_edge("planning_layer", "distribution_layer")
 
-    # L3 → L4: distribution_layer → 条件路由到对应 Agent
     builder.add_conditional_edges(
         "distribution_layer",
         route_after_distribution,
@@ -120,7 +114,6 @@ def build_novel_graph(llm):
         }
     )
 
-    # L4 → L5: 所有 Agent → replan_layer
     builder.add_edge("worldbuilding_agent", "replan_layer")
     builder.add_edge("outline_agent", "replan_layer")
     builder.add_edge("character_agent", "replan_layer")
@@ -128,7 +121,6 @@ def build_novel_graph(llm):
     builder.add_edge("detailed_outline_agent", "replan_layer")
     builder.add_edge("chapter_agent", "replan_layer")
 
-    # L5 → L3 (循环) 或 L6 (完成)
     builder.add_conditional_edges(
         "replan_layer",
         route_after_replan,
@@ -138,9 +130,7 @@ def build_novel_graph(llm):
         }
     )
 
-    # L6 → END
     builder.add_edge("output_layer", END)
 
-    # 编译
     checkpointer = MemorySaver()
     return builder.compile(checkpointer=checkpointer)

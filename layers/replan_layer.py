@@ -16,7 +16,6 @@ def replan_layer(state: NovelState) -> dict:
     logger = get_logger()
     plans = state.get("plans", [])
 
-    # 找到第一个 pending plan，标记为 done
     current = None
     for p in plans:
         if p.get("status") == "pending":
@@ -27,18 +26,14 @@ def replan_layer(state: NovelState) -> dict:
         current["status"] = "done"
         plan_type = current.get("type", "")
         if plan_type == "chapter":
-            logger.log("L5-Replan", f"Plan#{current['id']} 第{current.get('chapter_index', 0)+1}章 完成 ✓")
+            logger.log("L5-Replan", f"Plan#{current['id']} 第{current.get('chapter_index', 0)+1}章 已完成")
         else:
-            logger.log("L5-Replan", f"Plan#{current['id']} {plan_type} 完成 ✓")
+            logger.log("L5-Replan", f"Plan#{current['id']} {plan_type} 已完成")
 
-    # 检查是否所有plan都done
-    all_done = all(p.get("status") == "done" for p in plans)
+    done_count = sum(1 for p in plans if p.get("status") == "done")
     pending_count = sum(1 for p in plans if p.get("status") == "pending")
 
-    if all_done:
-        logger.log("L5-Replan", "所有Plan完成，进入输出层")
-    else:
-        logger.log("L5-Replan", f"剩余 {pending_count} 个Plan，返回分发层")
+    logger.log("L5-Replan", f"已完成:{done_count} 未开始:{pending_count}")
 
     return {
         "plans": plans,

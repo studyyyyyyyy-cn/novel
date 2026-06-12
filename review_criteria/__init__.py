@@ -1,50 +1,42 @@
-"""
-审查标准动态加载模块
+"""审查评判标准加载模块"""
 
-用法:
-    from review_criteria import load_criteria
-    criteria = load_criteria("outline")  # 加载大纲评判标准
-"""
 import os
+import re
 
 _CRITERIA_DIR = os.path.dirname(__file__)
 
-CRITERIA_MAP = {
-    "outline": "outline_review.md",
+REVIEW_TYPE_FILES = {
     "worldbuilding": "worldbuilding_review.md",
-    "world_setting": "worldbuilding_review.md",
+    "outline": "outline_review.md",
     "volume_outline": "volume_outline_review.md",
     "detailed_outline": "detailed_outline_review.md",
     "chapter": "chapter_review.md",
 }
 
-CRITERIA_LABELS = {
-    "outline": "大纲",
+REVIEW_TYPE_NAMES = {
     "worldbuilding": "世界观",
-    "world_setting": "世界观",
+    "outline": "大纲",
     "volume_outline": "卷纲",
     "detailed_outline": "细纲",
-    "chapter": "章节",
+    "chapter": "正文",
 }
 
 
-def load_criteria(component_type: str) -> str:
-    """加载指定组件类型的评判标准文件内容"""
-    filename = CRITERIA_MAP.get(component_type)
+def load_criteria(review_type: str) -> str:
+    """加载对应类型的评判标准 Markdown 全文"""
+    filename = REVIEW_TYPE_FILES.get(review_type)
     if not filename:
-        # 搜索相似
-        for key, fn in CRITERIA_MAP.items():
-            if component_type in key:
-                filename = fn
-                break
-    if not filename:
-        return ""
-    filepath = os.path.join(_CRITERIA_DIR, filename)
-    if os.path.exists(filepath):
-        with open(filepath, "r", encoding="utf-8") as f:
-            return f.read()
-    return ""
+        raise ValueError(f"未知审查类型: {review_type}")
+    path = os.path.join(_CRITERIA_DIR, filename)
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
 
 
-def get_label(component_type: str) -> str:
-    return CRITERIA_LABELS.get(component_type, component_type)
+def parse_dimensions(criteria_text: str) -> list[str]:
+    """从评判标准 MD 中解析维度名称（## 一、xxx 格式）"""
+    dims = []
+    for line in criteria_text.split("\n"):
+        m = re.match(r"^##\s*[一二三四五六七八九十]+、(.+)$", line.strip())
+        if m:
+            dims.append(m.group(1).strip())
+    return dims

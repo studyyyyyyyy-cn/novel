@@ -50,10 +50,16 @@ class NovelState(TypedDict, total=False):
     chapter_plan: List[dict]       # 解析后的章纲 [{"index":0,"title_hint":"","volume":1,"plan_text":""}]
     chapters: List[dict]           # [{"index":0, "volume":1, "title":"", "content":""}]
 
+    # === 编辑 ===
+    edit_feedback: str  # 用户修改意见，供 Agent 在原文基础上改写
+
     # === 审查 ===
-    review_feedback: str  # 审查未通过时的改进指令
+    review_feedback: str       # 编号改进建议 (1.xxx\n2.xxx)
+    review_suggestions: List[str]  # 建议文本列表（按优先级排序）
     review_passed: bool
     review_avg_score: float
+    review_scores: dict        # {维度名: 分数}
+    review_comment: str        # 总体评价
 
     # === 最终 ===
     complete_novel: str

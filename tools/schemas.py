@@ -1,13 +1,13 @@
 """
-各 Agent 的工具 Schema
+各 Agent 的工具 Schema — 严格依赖链，每级必须遵循前级设定不得冲突
 
 依赖链:
-  WorldBuilding: user_story → world_setting
-  Outline:       user_story → outline
-  Character:     world_setting + outline → character_cards
-  VolumeOutline: world_setting + outline + character_cards → volume_outline (2卷+)
-  DetailedOutline: world_setting + character_cards + volume_outline → detailed_outline
-  Chapter:       detailed_outline + character_cards + world_setting + outline → chapter
+  WorldBuilding:  user_story → world_setting (仅背景/历史，不含剧情)
+  Outline:        user_story + world_setting → outline (必须与世界观一致)
+  Character:      world_setting + outline → character_cards (必须存在于世界观内)
+  VolumeOutline:  world_setting + outline + character_cards → volume_outline (≥2卷，忠于大纲)
+  DetailedOutline: world_setting + outline + volume_outline + character_cards → detailed_outline (展开细纲)
+  Chapter:        detailed_outline + character_cards + world_setting + outline + event_memory → chapter (完整正文)
 """
 
 from pydantic import BaseModel, Field
@@ -32,26 +32,36 @@ class PlanningOutput(BaseModel):
 # 世界观Agent (仅依赖 user_story)
 # ============================================================
 class WorldSettingTool(BaseModel):
-    thinking: str = Field(description="分析用户需求中的世界观元素")
-    world_setting: str = Field(description="完整世界观设定，约500-800字")
+    thinking: str = Field(description="分析用户需求中的世界观背景元素（时代、地理、历史、社会、文化、规则）")
+    world_setting: str = Field(
+        description="完整世界观背景设定。只包含：时代背景、地理环境、历史沿革、社会结构、势力分布、文化习俗、特殊规则/力量体系。"
+        "不包含：主线剧情走向、主角成长路线、后续事件发展规划、故事结局方向。纯粹是世界的静态背景板。"
+        "篇幅根据故事复杂度自行决定。"
+    )
 
 
 # ============================================================
 # 大纲Agent (仅依赖 user_story)
 # ============================================================
 class OutlineTool(BaseModel):
-    thinking: str = Field(description="基于用户需求构思主线情节与结构")
-    outline: str = Field(description="故事大纲。只写故事走向和核心冲突，不重述世界观。保持概括性，给后续细纲留拓展空间。含：主线走向、核心冲突、关键转折、结局方向。")
+    thinking: str = Field(description="基于用户需求和世界观设定，构思主线情节与结构。必须检查与世界观的一致性。")
+    outline: str = Field(
+        description="故事大纲。必须严格遵循已有的世界观设定，不得与之有任何冲突。"
+        "只写故事走向和核心冲突，不重述世界观。保持概括性，给后续细纲留拓展空间。"
+        "含：主线走向、核心冲突、关键转折、结局方向。"
+        "所有设定（地点、势力、规则、历史事件等）须与世界观一致。"
+    )
 
 
 # ============================================================
 # 人物Agent (依赖 world_setting + outline)
 # ============================================================
 class CharacterCardTool(BaseModel):
-    thinking: str = Field(description="分析世界观和大纲，设计有深度的人物")
+    thinking: str = Field(description="分析世界观和大纲，构思人物。必须确认每个角色与世界观设定一致。")
     character_cards: str = Field(
         description="所有人物卡片的Markdown文档。每个人物以'## 身份_姓名'的二级标题开头。"
         "至少3个主要人物，至多8个。每个卡片含: 基本信息/性格特点/背景故事/核心动机/关系网/成长弧线。"
+        "所有角色的出生地、所属势力、能力等级必须与世界观设定一致，不得编造。"
         "示例: ## 主角_萧逸\\n\\n### 基本信息\\n- 姓名: 萧逸\\n- 年龄: 25\\n..."
     )
 
@@ -60,16 +70,22 @@ class CharacterCardTool(BaseModel):
 # 卷纲Agent (依赖 world_setting + outline + character_cards, 2卷+)
 # ============================================================
 class VolumeOutlineTool(BaseModel):
-    thinking: str = Field(description="分析大纲和人物，决定分卷方案(至少2卷)")
-    volume_outline: str = Field(description="分卷规划。必须≥2卷，每卷含: 卷标题/核心事件/章节范围/人物发展/情感推进")
+    thinking: str = Field(description="分析大纲、人物和世界观，制定分卷方案。必须确认每卷与世界观和大纲一致。")
+    volume_outline: str = Field(
+        description="分卷规划。必须≥2卷。每卷含: 卷标题/核心事件/章节范围/人物发展/情感推进。"
+        "卷中所有地点、势力、事件必须与世界观和大纲一致，不得偏离主线。"
+    )
 
 
 # ============================================================
-# 细纲Agent (依赖 world_setting + character_cards + volume_outline)
+# 细纲Agent (依赖 world_setting + outline + volume_outline + character_cards)
 # ============================================================
 class DetailedOutlineTool(BaseModel):
-    thinking: str = Field(description="基于卷纲和人物，展开每章详细规划")
-    detailed_outline: str = Field(description="按卷+章划分的详细写作规划")
+    thinking: str = Field(description="基于世界观、大纲、卷纲和人物，展开每章详细规划。必须确认一致性。")
+    detailed_outline: str = Field(
+        description="按卷+章划分的详细写作规划。每章含: 标题/核心事件/人物发展/情感推进。"
+        "所有细节必须与世界观、大纲、卷纲一致，不得使用不存在的地名/势力名/角色。"
+    )
 
 
 class ChapterCountTool(BaseModel):
@@ -78,29 +94,10 @@ class ChapterCountTool(BaseModel):
 
 
 # ============================================================
-# 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline)
+# 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline + event_memory)
 # ============================================================
 class ChapterTool(BaseModel):
-    thinking: str = Field(description="回顾细纲、人物和世界观，构思本章内容")
+    thinking: str = Field(description="回顾所有设定文档（世界观/大纲/细纲/人物/事件记忆），确认本章内容与全部一致")
     chapter_title: str = Field(description="本章标题")
-    chapter_content: str = Field(description="本章完整正文")
+    chapter_content: str = Field(description="本章完整正文，3000字左右。所有细节（地名/势力/规则/人物行为）必须与世界观、大纲、细纲、人物设定严格一致。")
 
-
-# ============================================================
-# 审查Agent (依赖 chapter_content + world_setting + detailed_outline + character_cards)
-# ============================================================
-class ChapterReviewTool(BaseModel):
-    """6维度严苛审查，平均分<8则退回重写"""
-    thinking: str = Field(description="逐维度分析本章质量")
-
-    # 六个维度 1-10分
-    hook_score: int = Field(description="一、钩子-过程-落点闭环 (1-10): 开篇悬念/过程紧凑/结尾下钩")
-    info_score: int = Field(description="二、信息增量与叙事效率 (1-10): 有效推进/无注水/节奏密度")
-    emotion_score: int = Field(description="三、情绪曲线与即时爽感 (1-10): 微情绪单元/爽点兑现/情绪基调到位")
-    structure_score: int = Field(description="四、单章微戏剧结构 (1-10): 目标冲突/行动反应/局势变化")
-    detail_score: int = Field(description="五、细节与文笔 (1-10): 视点清晰/场景演示/无水分冗余")
-    consistency_score: int = Field(description="六、一致性与人工率 (1-10): 动机合理/无世界观冲突/不似AI所写")
-
-    passed: bool = Field(description="平均分是否≥8，通过审查")
-    overall_comment: str = Field(description="总体评价(刻薄严厉)")
-    improvement_suggestions: str = Field(description="具体改进指令(若不通过则必须详细列出每项问题及修改要求)")

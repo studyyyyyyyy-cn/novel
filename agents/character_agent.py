@@ -1,5 +1,8 @@
 """
 L4 人物生成 Agent — 流式输出
+
+依赖: world_setting + outline
+必须严格遵循已有世界观和大纲设定，不得冲突。
 """
 import re
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -16,16 +19,42 @@ def run_character_agent(state: NovelState, llm) -> dict:
 
     logger.log("人物Agent", "流式生成中...")
 
-    system = SystemMessage(content=f"""你是资深人物塑造专家。使用 CharacterCardTool。
-每个人物以'## 身份_姓名'开头，至少3人至多8人。
-含：基本信息/性格特点/背景故事/核心动机/关系网/成长弧线。
+    # 构建依赖文档块（全文，不截断）
+    ws_block = _build_doc_block("世界观设定", world_setting,
+        "所有人物必须存在于上述世界观内。出生地、所属势力、能力体系、背景故事必须与世界观一致。")
+    ol_block = _build_doc_block("故事大纲", outline,
+        "人物设计必须服务于大纲中的故事走向和核心冲突。人物关系网和成长弧线必须与大纲匹配。")
 
-【世界观】{world_setting[:1200] if world_setting else '根据用户需求自行构建'}
-【大纲】{outline[:1200] if outline else '根据用户需求自行构思'}
-用户需求：{state['user_story']}""")
+    system = SystemMessage(content=f"""你是资深人物塑造专家。使用 CharacterCardTool。
+
+{ws_block}
+
+{ol_block}
+
+用户需求：{state['user_story']}
+
+══════════════════════════════════════
+【生成规范 — 必须严格遵守】
+══════════════════════════════════════
+
+1. 每个人物以 '## 身份_姓名' 的二级标题开头
+2. 不要生成无关路人角色
+3. 每个人物卡片包含:
+   - 基本信息（姓名/年龄/身份/所属势力/活动区域）
+   - 性格特点（需与成长环境和所属势力相符）
+   - 背景故事（必须发生在世界观已有的地点和历史框架内）
+   - 核心动机（必须由世界观中的矛盾/冲突驱动）
+   - 关系网（需利用世界观中已有的势力关系）
+   - 成长弧线（需在大纲框架内）
+
+4. 【严禁】:
+   - 编造世界观中不存在的地点、势力、职业体系
+   - 人物能力超越世界观设定的力量体系上限
+   - 忽略世界观的历史事件设定（如人物年龄与历史时间线矛盾）
+   - 脱离大纲主线设计无关人物""")
 
     result, ok = safe_stream_invoke(llm, CharacterCardTool,
-                                     [system, HumanMessage(content="请生成所有人物卡片。")],
+                                     [system, HumanMessage(content="请根据世界观和大纲生成所有人物卡片。")],
                                      "👥 人物Agent 生成中...",
                                      fallback_key="character_cards")
     cards_text = result.character_cards if ok else str(result)
@@ -33,6 +62,18 @@ def run_character_agent(state: NovelState, llm) -> dict:
 
     logger.log("人物Agent", f"完成: {len(cards)}人")
     return {"character_cards": cards, "current_step": "character_agent"}
+
+
+def _build_doc_block(title: str, content: str, note: str) -> str:
+    """构建引用文档块"""
+    if not content:
+        return f"⚠ 【{title}】尚未生成，请根据用户需求合理推断。"
+    return f"""
+══════════════════════════════════════
+【{title} — 必须严格遵循，不得有任何冲突】
+{content}
+══════════════════════════════════════
+注意：{note}"""
 
 
 def _parse_character_cards(text: str) -> list:

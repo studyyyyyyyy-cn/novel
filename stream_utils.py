@@ -2,9 +2,12 @@
 流式输出工具
 
 为所有 LLM 调用提供实时流式打印 + 结构化解析。
+
+线程安全：所有 LLM 调用受全局执行锁保护，确保同一时间只有一个调用在执行。
 """
 import sys
 from langchain_core.messages import SystemMessage, HumanMessage
+from execution_lock import execution_lock
 
 
 def stream_llm(llm, messages, label: str = "") -> str:
@@ -42,18 +45,19 @@ def stream_structured(llm, schema, messages, label: str = ""):
     """流式打印 + 返回结构化对象。
 
     先用流式获取全文（实时显示），再尝试解析为 Pydantic 模型。
-    解析失败则返回原始文本。
+    解析失败则返回 None。
     """
     text = stream_llm(llm, messages, label)
+    return _parse_text_to_model(text, schema)
 
-    # 尝试解析为结构化输出
+
+def _parse_text_to_model(text: str, schema):
+    """从已有文本中尝试解析为 Pydantic 模型（不调用 LLM）"""
     try:
         import json
         # 尝试从文本中提取 JSON
         brace_start = text.find('{')
         brace_end = text.rfind('}') + 1
-        bracket_start = text.find('[')
-        bracket_end = text.rfind(']') + 1
 
         if brace_start >= 0 and brace_end > brace_start:
             json_str = text[brace_start:brace_end]
@@ -62,16 +66,17 @@ def stream_structured(llm, schema, messages, label: str = ""):
                 return schema(**data)
             elif isinstance(data, list) and len(data) > 0:
                 return schema(**data[0])
-
-        # JSON解析失败时尝试 Pydantic 的 model_validate
-        # 把整个文本当作一个字段的值
-        return None  # 标记为需要回退
+        return None
     except Exception:
         return None
 
 
+@execution_lock.guard("LLM调用")
 def safe_stream_invoke(llm, schema, messages, label: str = "", fallback_key: str = ""):
     """安全流式调用: 先尝试结构化流式，失败则回退到纯文本流式。
+
+    线程安全：受全局执行锁保护。同一时间只有一个 LLM 调用在执行。
+    如果已有调用在进行中，新调用会被拒绝（抛出 RuntimeError）。
 
     返回: (result, is_structured)
     - 如果结构化成功: (PydanticModel, True)
@@ -101,13 +106,12 @@ def safe_stream_invoke(llm, schema, messages, label: str = "", fallback_key: str
         # 结构化失败，fall through 到流式
         pass
 
-    # 方式2: 流式 + 事后解析
+    # 方式2: 流式 + 事后从已获取文本解析（不重调 LLM）
     text = stream_llm(llm, messages, label)
 
-    # 尝试从流式文本解析结构化对象
-    parsed = stream_structured(llm, schema, messages, "")  # 不再重复流式
+    parsed = _parse_text_to_model(text, schema)
     if parsed is not None:
         return (parsed, True)
 
-    # 完全回退: 返回原始文本
+    # 完全回退: 返回原始文本 (由调用方从 Markdown 中提取评分)
     return (text, False)
