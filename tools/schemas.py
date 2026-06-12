@@ -40,8 +40,8 @@ class WorldSettingTool(BaseModel):
 # 大纲Agent (仅依赖 user_story)
 # ============================================================
 class OutlineTool(BaseModel):
-    thinking: str = Field(description="基于用户需求构思主线情节")
-    outline: str = Field(description="完整故事大纲，约500-800字")
+    thinking: str = Field(description="基于用户需求构思主线情节与结构")
+    outline: str = Field(description="故事大纲。按需展开，可后续扩写。建议包含：主线情节(起承转合)、核心冲突、情感线、高潮、结局。篇幅不限，根据故事复杂度自行决定。后续可通过编辑模式扩写补充。")
 
 
 # ============================================================

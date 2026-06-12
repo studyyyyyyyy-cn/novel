@@ -12,8 +12,19 @@ def run_outline_agent(state: NovelState, llm) -> dict:
     logger = get_logger()
     logger.log("大纲Agent", "流式生成中...")
 
-    system = SystemMessage(content=f"""你是资深小说作家。使用 OutlineTool。
-含：主线情节(起承转合)/核心冲突/情感线/高潮/结局。约500-800字。
+    system = SystemMessage(content=f"""你是资深小说作家。使用 OutlineTool 生成故事大纲。
+
+按以下结构展开（可根据故事需要增删模块，不必拘泥）：
+- 主线情节：起承转合四个阶段的概要
+- 核心冲突：主要矛盾及升级路径
+- 情感线：关键关系的发展节点
+- 高潮设计：最精彩部分的规划
+- 结局方向：如何收尾
+- （可选）支线储备：可随时插入的支线类型
+- （可选）关键转折点：3-5个改变故事走向的事件
+
+篇幅根据故事复杂度自行决定，后续可随时通过编辑模式扩写补充。
+
 用户需求：{state['user_story']}""")
 
     result, ok = safe_stream_invoke(llm, OutlineTool,
