@@ -118,6 +118,65 @@ def _input_multiline(prompt: str = "请输入（空行结束）: ") -> str:
     return "\n".join(lines)
 
 
+def _component_to_review_type(component_key: str) -> str:
+    """组件键名 → 审查类型"""
+    mapping = {
+        "world_setting": "worldbuilding",
+        "outline": "outline",
+        "volume_outline": "volume_outline",
+        "detailed_outline": "detailed_outline",
+    }
+    return mapping.get(component_key, "")
+
+
+def _run_review_and_decide(project_dir, state, component_key, component_name, content, review_type, llm):
+    """运行审查并让用户决定：保存/重写/放弃"""
+    from agents.review_agent import run_review_agent
+
+    print(f"\n  🔍 正在调用审查 Agent（{review_type}标准）...")
+    temp_state = dict(state)
+    temp_state[component_key] = content
+    try:
+        r = run_review_agent(temp_state, llm, review_type=review_type)
+    except Exception as e:
+        print(f"  ⚠ 审查失败: {e}")
+        return
+
+    scores = r.get("review_scores", {})
+    avg = r.get("review_avg_score", 0)
+    feedback = r.get("review_feedback", "")
+    comment = r.get("review_comment", "")
+
+    print(f"\n  {'='*50}")
+    print(f"  🔍 {component_name} 审查结果")
+    print(f"  {'='*50}")
+    for key, val in scores.items():
+        bar = "█" * max(val,1) + "░" * (10 - max(val,1))
+        print(f"  {key:16s} [{bar}] {val}/10")
+    print(f"  {'─'*50}")
+    print(f"  平均分: {avg:.1f}  →  {'✓ 达标' if avg >= 8 else '✗ 需改进'}")
+    if comment: print(f"  📝 {comment[:300]}")
+    if feedback: print(f"  💡 {feedback[:400]}")
+
+    print(f"\n  审查后决定:")
+    print(f"  1 — 保存（接受当前版本）")
+    print(f"  2 — 选择建议后重写")
+    print(f"  0 — 放弃（保留旧版）")
+    c = input(f"  👉 选择: ").strip()
+    if c == "2" and feedback:
+        selected = _select_suggestions(feedback)
+        if selected:
+            state["review_feedback"] = selected
+            print(f"  🔄 将使用选中建议重新生成...")
+            # 不在这里重写，返回后由上层处理
+    elif c == "1":
+        save_component(project_dir, component_key, content)
+        state[component_key] = content
+        print(f"  ✓ 已保存")
+    else:
+        print(f"  ✗ 放弃修改")
+
+
 # ============================================================
 # 通用编辑模式
 # ============================================================
@@ -148,31 +207,53 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
             input("\n按回车返回...")
             return state
 
+        review_type = _component_to_review_type(component_key)
+
         if not old_content:
-            print(f"\n生成完成（{len(new_content)} 字）。")
-            _show_content(f"新的{component_name}", new_content)
-            confirm = input(f"\n保存？[Y=保存 / n=放弃 / e=手动编辑] ").strip().lower()
-            if confirm == "n":
-                print(f"✗ 已放弃。")
-            elif confirm == "e":
-                edited = _input_multiline()
-                if edited.strip():
-                    save_component(project_dir, component_key, edited)
-                    state[component_key] = edited
-                    print(f"✓ 已保存修改。")
-            else:
-                save_component(project_dir, component_key, new_content)
-                state[component_key] = new_content
-                print(f"✓ 已保存。")
+            # 首次生成：保存/审查/放弃
+            while True:
+                print(f"\n生成完成（{len(new_content)} 字）。")
+                print(f"{'─' * 45}")
+                print(f"  Y — 保存")
+                if review_type:
+                    print(f"  R — 调用审查模式（{review_type}标准）")
+                print(f"  E — 手动编辑后保存")
+                print(f"  N — 放弃")
+                confirm = input(f"\n  👉 选择: ").strip().lower()
+                if confirm == "n":
+                    print(f"✗ 已放弃。"); break
+                elif confirm == "r" and review_type:
+                    _run_review_and_decide(project_dir, state, component_key, component_name, new_content, review_type, llm)
+                    break
+                elif confirm == "e":
+                    edited = _input_multiline("请输入修改后的内容（空行结束）: ")
+                    if edited.strip():
+                        save_component(project_dir, component_key, edited)
+                        state[component_key] = edited
+                        print(f"✓ 已保存修改。")
+                    else:
+                        save_component(project_dir, component_key, new_content)
+                        state[component_key] = new_content
+                        print(f"✓ 已保存。")
+                    break
+                else:  # Y 默认
+                    save_component(project_dir, component_key, new_content)
+                    state[component_key] = new_content
+                    print(f"✓ 已保存。"); break
             input("\n按回车返回...")
             return state
 
+        # 旧内容存在 → 新旧对比 + 审查
         while True:
             _print_header(f"{component_name} — 新旧对比")
             print(f"\n[旧版] {len(old_content)} 字  |  [新版] {len(new_content)} 字")
             print(f"{'─' * 50}")
-            print("  1 — 保留新版  2 — 保留旧版  3/4 — 查看  5 — 手动编辑  0 — 返回")
-            c = input("请选择: ").strip()
+            print("  1 — 保留新版          2 — 保留旧版")
+            print("  3 — 查看旧版          4 — 查看新版")
+            if review_type:
+                print(f"  R — 🔍 审查新版（{review_type}标准）")
+            print("  5 — 手动编辑           0 — 返回")
+            c = input("\n  👉 请选择: ").strip()
             if c == "1":
                 save_component(project_dir, component_key, new_content)
                 state[component_key] = new_content
@@ -180,6 +261,9 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
             elif c == "2": print(f"✓ 保留旧版"); break
             elif c == "3": _show_content(f"旧版 {component_name}", old_content); input("\n按回车...")
             elif c == "4": _show_content(f"新版 {component_name}", new_content); input("\n按回车...")
+            elif c == "r" and review_type:
+                _run_review_and_decide(project_dir, state, component_key, component_name, new_content, review_type, llm)
+                break
             elif c == "5":
                 print(f"\n当前新版{component_name}:")
                 print(new_content[:2000])
@@ -189,7 +273,6 @@ def edit_mode(project_dir, state, component_key, component_name, agent_fn, llm):
                     state[component_key] = edited
                     print(f"✓ 已保存修改后的{component_name}")
                 else:
-                    print(f"⚠ 输入为空，保留新版不变")
                     save_component(project_dir, component_key, new_content)
                     state[component_key] = new_content
                 break
