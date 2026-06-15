@@ -31,6 +31,7 @@ def input_layer(state: NovelState) -> dict:
         "character_cards": [],
         "volume_outline": "",
         "detailed_outline": "",
+        "detailed_outlines": {},
         "chapter_count": 0,
         "chapters": [],
         "complete_novel": "",

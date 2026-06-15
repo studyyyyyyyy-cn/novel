@@ -1,6 +1,6 @@
 from .worldbuilding_agent import run_worldbuilding_agent
 from .outline_agent import run_outline_agent
-from .character_agent import run_character_agent
+from .character_agent import run_character_agent, run_add_character_agent
 from .volume_outline_agent import run_volume_outline_agent
 from .detailed_outline_agent import run_detailed_outline_agent
 from .chapter_agent import run_chapter_agent

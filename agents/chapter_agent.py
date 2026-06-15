@@ -1,7 +1,7 @@
 """
 L4 章节生成 Agent — 流式输出
 
-依赖: detailed_outline + character_cards + world_setting + outline + event_memory
+依赖: detailed_outline + character_cards + world_setting + outline
 必须严格遵循所有已有文档，不得有任何冲突。
 """
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -39,12 +39,20 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
     # === 所有依赖文档（全文，不截断） ===
     world_setting = state.get("world_setting", "")
     outline = state.get("outline", "")
-    detailed_outline = state.get("detailed_outline", "")
-    event_memory = state.get("event_memory", "")
     cards = state.get("character_cards", [])
     chapters = state.get("chapters", [])
     chars_summary = "\n".join(f"- {c.get('identity','')}_{c.get('name','')}"
                               for c in cards)
+
+    # 按卷细纲：优先取当前卷，回退到拼接版
+    detailed_outlines = state.get("detailed_outlines", {})
+    vol_outline = detailed_outlines.get(volume_num, "") if detailed_outlines else ""
+    if not vol_outline:
+        vol_outline = state.get("detailed_outline", "")
+
+    # 前卷细纲参考（第2卷及以后才需要）
+    from outline_parser import get_previous_volumes_outlines
+    prev_vol_outlines = get_previous_volumes_outlines(detailed_outlines, volume_num)
 
     prev_content = ""
     if chapter_idx > 0 and chapters:
@@ -60,12 +68,20 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
         "本章中出现的所有地点、势力、规则必须与世界观一致。")
     ol_block = _doc("故事大纲", outline,
         "本章必须在大纲主线框架内推进剧情。")
-    dl_block = _doc("细纲", detailed_outline,
-        "本章内容必须严格遵循细纲规划。")
+    dl_block = _doc(f"细纲（第{volume_num}卷）", vol_outline,
+        "本章内容必须严格遵循当前卷细纲规划。")
     ch_block = _doc("人物", chars_summary,
         "只能使用以上已有角色，不可新增重要角色。")
-    em_block = _doc("事件记忆(前文已发生事件)", event_memory,
-        "本章必须与前文事件保持连贯，不得出现时间线矛盾。")
+
+    # 前卷细纲作为参考（告知已完成剧情，避免重复/矛盾）
+    prev_block = ""
+    if prev_vol_outlines:
+        prev_block = f"""
+══════════════════════════════════════
+【前卷细纲参考 — 已完成剧情，避免重复、矛盾，确保衔接】
+{prev_vol_outlines}
+══════════════════════════════════════
+注意：前卷已写完。本章不能重复前卷情节，必须承接已有状态。"""
 
     system = SystemMessage(content=f"""你是专业小说作家。创作第{chapter_idx+1}章(共{chapter_count}章)，属于{volume_name}。
 {title_line}
@@ -80,10 +96,9 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
 {ol_block}
 
 {dl_block}
+{prev_block}
 
 {ch_block}
-
-{em_block}
 {plan_block}
 
 用户需求: {state['user_story']}
@@ -94,7 +109,7 @@ def run_chapter_agent(state: NovelState, llm=None) -> dict:
 1. 使用世界观中不存在的地名、势力名、物品名
 2. 人物能力超越世界观力量体系设定的上限
 3. 与细纲规划的事件走向矛盾
-4. 与事件记忆中已发生的事实冲突（时间线、人物状态等）
+4. 与前面章节已发生的事实冲突（时间线、人物状态等）
 5. 未经人物卡片定义擅自引入重要新角色
 6. 偏离大纲主线的无关情节""")
 

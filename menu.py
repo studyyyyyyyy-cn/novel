@@ -67,17 +67,11 @@ def _display_review_result(result: dict, title: str = "审查结果"):
         print(f"\n  总体评价: {comment}")
 
     suggestions = result.get("review_suggestions", [])
-    feedback = result.get("review_feedback", "")
-    if suggestions or feedback:
-        print(f"\n  改进建议 (优先级从高到低):")
+    if suggestions:
+        print(f"\n  📋 改进建议 (优先级从高到低):")
         print(f"  {'─' * 45}")
-        if feedback:
-            for line in feedback.split("\n"):
-                if line.strip():
-                    print(f"  {line.strip()}")
-        else:
-            for i, s in enumerate(suggestions, 1):
-                print(f"  {i}.{s}")
+        for i, s in enumerate(suggestions, 1):
+            print(f"  [{i}] {s}")
     else:
         print(f"\n  （无改进建议）")
     print(f"  {'─' * 45}")
@@ -301,8 +295,9 @@ def _run_review_flow(project_dir, state, llm, review_type, component_key,
                      component_name, agent_import, chapter_index=None,
                      pause_at_end=True):
     """
-    审查 → 展示结果 → 用户选择处理方式 → 返回
-    单次直通流程，无循环。返回 (state, last_action)
+    审查 → 展示结果 → 用户选择处理方式 → 可选重新审查 → 返回
+    支持反复审查：修改后可立即再次审查修改后的内容。
+    返回 (state, last_action)
       last_action ∈ {"keep", "modified", "back", None}
     """
     from agents.review_agent import run_review_agent
@@ -330,58 +325,104 @@ def _run_review_flow(project_dir, state, llm, review_type, component_key,
             if pause_at_end: input("\n按回车返回...")
             return state, None
 
-    # ── 2. 运行审查 ──
-    _print_header(f"审查 {component_name}")
-    print(f"\n  正在调用审查 Agent... (Ctrl+C 可中断)\n")
-
+    # ── 2. 审查循环：支持修改后再次审查 ──
     last_action = None
-    try:
-        reset_interrupted()
-        temp_state = dict(state)
-        if chapter_index is not None:
-            temp_state["chapter_index"] = chapter_index
+    review_round = 0
+    MAX_REVIEW_ROUNDS = 10
 
-        result = run_review_agent(temp_state, llm, review_type, chapter_index)
+    while review_round < MAX_REVIEW_ROUNDS:
+        review_round += 1
+        _clear_review_state(state)
 
-        if is_interrupted():
-            reset_interrupted()
-            if pause_at_end: input("\n按回车返回...")
-            return state, None
+        # 刷新 old_content（可能在上轮被修改过）
+        if review_type == "chapter" and chapter_index is not None:
+            for ch in state.get("chapters", []):
+                if ch.get("index") == chapter_index:
+                    old_content = ch.get("content", ""); break
+        elif component_key:
+            old_content = state.get(component_key, "")
 
-        # ── 3. 存储 + 展示结果 ──
-        state.update({
-            "review_passed": result.get("review_passed"),
-            "review_avg_score": result.get("review_avg_score"),
-            "review_scores": result.get("review_scores", {}),
-            "review_comment": result.get("review_comment", ""),
-            "review_feedback": result.get("review_feedback", ""),
-            "review_suggestions": result.get("review_suggestions", []),
-        })
+        _print_header(f"审查 {component_name}" +
+                      (f" (第{review_round}轮)" if review_round > 1 else ""))
+        if review_round > 1:
+            print(f"\n  🔄 正在重新审查修改后的{component_name}...\n")
+        else:
+            print(f"\n  正在调用审查 Agent... (Ctrl+C 可中断)\n")
 
-        title = f"审查结果 — {component_name}"
-        if chapter_index is not None:
-            title = f"审查结果 — 第{chapter_index + 1}章"
         try:
-            _display_review_result(state, title)
-        except Exception:
-            print(f"\n  ⚠ 审查结果展示异常，但你可根据上方日志判断质量")
+            reset_interrupted()
+            temp_state = dict(state)
+            if chapter_index is not None:
+                temp_state["chapter_index"] = chapter_index
+
+            result = run_review_agent(temp_state, llm, review_type, chapter_index)
+
+            if is_interrupted():
+                reset_interrupted()
+                if pause_at_end: input("\n按回车返回...")
+                return state, last_action
+
+            # ── 3. 存储 + 展示结果 ──
+            state.update({
+                "review_passed": result.get("review_passed"),
+                "review_avg_score": result.get("review_avg_score"),
+                "review_scores": result.get("review_scores", {}),
+                "review_comment": result.get("review_comment", ""),
+                "review_feedback": result.get("review_feedback", ""),
+                "review_suggestions": result.get("review_suggestions", []),
+            })
+
+            title = f"审查结果 — {component_name}"
+            if chapter_index is not None:
+                title = f"审查结果 — 第{chapter_index + 1}章"
+            if review_round > 1:
+                title += f" (第{review_round}轮)"
+            try:
+                _display_review_result(state, title)
+            except Exception:
+                print(f"\n  ⚠ 审查结果展示异常，但你可根据上方日志判断质量")
+                import traceback; traceback.print_exc()
+
+            # ── 4. 建议可选：用户自由勾选要应用的改进意见 ──
+            suggestions = state.get("review_suggestions", [])
+            action = _post_review_interactive(
+                state, suggestions, component_name,
+                project_dir, llm, component_key or "chapter",
+                agent_import, old_content, chapter_index)
+
+            if action == "modified":
+                last_action = "modified"
+                # 修改完成 → 询问是否再次审查
+                print(f"\n  {'─' * 45}")
+                print(f"  ✅ 修改已应用。是否重新审查修改后的内容？")
+                print(f"  Y — 重新审查    回车 — 完成，返回")
+                print(f"  {'─' * 45}")
+                again = input("  👉 请选择: ").strip().upper()
+                if again == "Y":
+                    continue  # 回到循环开头，重新审查
+                else:
+                    break  # 退出循环
+            elif action == "back":
+                last_action = last_action or "back"
+                break  # 用户选了返回
+            else:
+                # "keep" — 未做修改，直接结束
+                last_action = last_action or action
+                break
+
+        except KeyboardInterrupt:
+            print(f"\n⏸ 审查已中断")
+            reset_interrupted()
+            _clear_review_state(state)
+            break
+        except Exception as e:
+            print(f"\n  ❌ 错误: {e}")
             import traceback; traceback.print_exc()
+            _clear_review_state(state)
+            break
 
-        # ── 4. 建议可选：用户自由勾选要应用的改进意见 ──
-        suggestions = state.get("review_suggestions", [])
-        last_action = _post_review_interactive(
-            state, suggestions, component_name,
-            project_dir, llm, component_key or "chapter",
-            agent_import, old_content, chapter_index)
-
-    except KeyboardInterrupt:
-        print(f"\n⏸ 审查已中断")
-        reset_interrupted()
-        _clear_review_state(state)
-    except Exception as e:
-        print(f"\n  ❌ 错误: {e}")
-        import traceback; traceback.print_exc()
-        _clear_review_state(state)
+    if review_round >= MAX_REVIEW_ROUNDS:
+        print(f"\n  ⚠ 审查轮次已达上限 ({MAX_REVIEW_ROUNDS})，自动退出")
 
     if pause_at_end:
         input("\n按回车返回...")
@@ -404,6 +445,11 @@ def review_component_menu(project_dir, state, llm):
 
     if choice == "5":
         state, _ = review_single_chapter_menu(project_dir, state, llm)
+        return state
+
+    if choice == "3":
+        # 细纲 → 按卷审查
+        state = review_detailed_outline_volume_menu(project_dir, state, llm)
         return state
 
     cfg = REVIEW_COMPONENTS.get(choice)
@@ -654,6 +700,110 @@ def edit_characters(project_dir, state, llm):
         input("\n按回车返回..."); return state
     except KeyboardInterrupt:
         print("\n⏸ 已中断"); reset_interrupted()
+        input("\n按回车返回..."); return state
+    except Exception as e:
+        print(f"\n[错误] {e}"); import traceback; traceback.print_exc()
+        input("\n按回车返回..."); return state
+
+
+# ============================================================
+# 新增人物卡片
+# ============================================================
+
+def add_character_menu(project_dir, state, llm):
+    """A — 根据用户描述新增单个人物卡"""
+    from agents.character_agent import run_add_character_agent
+
+    _print_header("新增人物卡片")
+    cards = state.get("character_cards", [])
+    world_setting = state.get("world_setting", "")
+    outline = state.get("outline", "")
+
+    if not world_setting and not outline:
+        print("\n  ⚠ 建议先生成世界观和大纲，以确保新角色与设定一致")
+        if input("\n  继续？[Y/n] ").strip().lower() == "n":
+            return state
+
+    print(f"\n  已有角色 ({len(cards)} 人):")
+    if cards:
+        for c in cards:
+            print(f"    {c.get('identity','')}_{c.get('name','')}")
+    else:
+        print(f"    （暂无）")
+    print(f"\n  {'─' * 45}")
+    print(f"  请输入新角色的描述，含身份、姓名和大致设定：")
+    print(f"  格式示例: 反派_暗影剑客，铁墓城刺客组织成员，曾与主角...")
+    print(f"  （空行结束，Ctrl+C 取消）")
+    print(f"  {'─' * 45}")
+
+    user_input = _input_multiline("  ")
+    if not user_input.strip():
+        print(f"  ⚠ 未输入描述，已取消")
+        return state
+
+    if execution_lock.is_executing:
+        print(f"\n  ❌ 已有任务 [{execution_lock.current_task}] 正在执行，请等待完成。")
+        input("\n按回车返回...")
+        return state
+
+    print(f"\n  🔄 正在生成新角色... (Ctrl+C 可中断)\n")
+    try:
+        result = run_add_character_agent(state, llm, user_input)
+
+        if is_interrupted():
+            print(f"\n⏸ 已中断"); reset_interrupted()
+            input("\n按回车返回..."); return state
+
+        new_cards = result.get("character_cards", [])
+        if not new_cards:
+            print(f"\n  ❌ 未能生成角色")
+            input("\n按回车返回..."); return state
+
+        new_char = new_cards[0]
+        print(f"\n  ✓ 生成完成:")
+        print(f"    {new_char['identity']}_{new_char['name']}")
+        print(f"    {len(new_char.get('content',''))} 字")
+        print(f"\n  {'─' * 45}")
+        _show_content(f"预览: {new_char['identity']}_{new_char['name']}",
+                      new_char.get("content", ""))
+
+        print(f"\n  {'─' * 45}")
+        print(f"  Y — 保存到人物卡     N — 放弃")
+        print(f"  E — 手动编辑后保存   V — 重新查看")
+        choice = input(f"\n  👉 选择: ").strip().lower()
+
+        if choice == "e":
+            print(f"\n  请在下方编辑人物卡 Markdown（空行结束）:")
+            print(f"  {'─' * 45}")
+            print(new_char.get("content", ""))
+            print(f"  {'─' * 45}")
+            edited = _input_multiline("  ")
+            if edited.strip():
+                # 保持 ## heading 一致
+                header = f"## {new_char['identity']}_{new_char['name']}"
+                if not edited.strip().startswith('## '):
+                    edited = f"{header}\n{edited}"
+                new_char["content"] = edited.strip()
+                print(f"  ✓ 已保存编辑")
+            else:
+                print(f"  未输入内容，保留原版")
+
+        if choice != "n":
+            # 添加到已有角色列表
+            existing = list(cards)
+            existing.append(new_char)
+            state["character_cards"] = existing
+            save_character_cards(project_dir, existing)
+            print(f"  ✓ 已保存 {new_char['identity']}_{new_char['name']}")
+            print(f"  当前角色: {len(existing)} 人")
+
+        if choice == "v":
+            _show_content(f"预览: {new_char['identity']}_{new_char['name']}",
+                         new_char.get("content", ""))
+        input("\n按回车返回..."); return state
+
+    except KeyboardInterrupt:
+        print(f"\n⏸ 已中断"); reset_interrupted()
         input("\n按回车返回..."); return state
     except Exception as e:
         print(f"\n[错误] {e}"); import traceback; traceback.print_exc()
@@ -967,6 +1117,231 @@ def _generate_event_memory(project_dir, state, llm):
 
 
 # ============================================================
+# 按卷细纲编辑 / 审查
+# ============================================================
+
+def _get_volume_count(state: dict) -> int:
+    """从卷纲解析卷数"""
+    from outline_parser import parse_volume_count
+    return parse_volume_count(state.get("volume_outline", ""))
+
+
+def edit_detailed_outline_menu(project_dir, state, llm):
+    """5 — 按卷编辑细纲：列出所有卷，选择某卷生成/重生成/查看"""
+    from agents.detailed_outline_agent import run_detailed_outline_agent
+    from project_manager import save_detailed_outline, save_detailed_outlines
+
+    total_vols = _get_volume_count(state)
+    outlines = state.get("detailed_outlines", {})
+
+    _print_header("按卷编辑细纲")
+    print(f"\n  当前卷数: {total_vols}")
+    for v in range(1, total_vols + 1):
+        content = outlines.get(v, "")
+        status = f"✓ {len(content)}字" if content else "○ 未生成"
+        print(f"    {v} — 第{v}卷细纲  [{status}]")
+    print(f"\n  {'─' * 45}")
+    print(f"  A — 一键生成/重生成全部卷细纲")
+    print(f"  1-{total_vols} — 编辑指定卷细纲")
+    print(f"  V — 查看某卷细纲")
+    print(f"  0 — 返回")
+    print(f"  {'─' * 45}")
+
+    choice = input("\n  👉 请选择: ").strip().upper()
+    if choice == "0":
+        return state
+    if choice == "A":
+        # 全量生成
+        if execution_lock.is_executing:
+            print(f"\n  ❌ 已有任务 [{execution_lock.current_task}] 正在执行")
+            input("\n按回车返回..."); return state
+        print(f"\n  🔄 正在生成全部 {total_vols} 卷细纲...\n")
+        try:
+            result = run_detailed_outline_agent(state, llm)
+            outlines = result.get("detailed_outlines", {})
+            state["detailed_outlines"] = outlines
+            state["detailed_outline"] = result.get("detailed_outline", "")
+            state["chapter_count"] = result.get("chapter_count", state.get("chapter_count", 5))
+            save_detailed_outlines(project_dir, outlines)
+            print(f"  ✓ 已保存 {len(outlines)} 卷细纲")
+        except Exception as e:
+            print(f"  ❌ 错误: {e}")
+            import traceback; traceback.print_exc()
+        input("\n按回车返回..."); return state
+
+    if choice == "V":
+        try:
+            v = int(input("  查看第几卷: ").strip())
+        except ValueError:
+            print("  无效"); input("\n按回车返回..."); return state
+        content = outlines.get(v, "")
+        if content:
+            _show_content(f"第{v}卷细纲", content)
+        else:
+            print(f"  第{v}卷细纲尚未生成")
+        input("\n按回车返回..."); return state
+
+    try:
+        vol = int(choice)
+    except ValueError:
+        print("  无效选择"); input("\n按回车返回..."); return state
+
+    if not (1 <= vol <= total_vols):
+        print(f"  卷号应在 1-{total_vols} 之间")
+        input("\n按回车返回..."); return state
+
+    # ── 单卷编辑 ──
+    old_content = outlines.get(vol, "")
+    _print_header(f"编辑 第{vol}卷细纲")
+
+    if execution_lock.is_executing:
+        print(f"\n  ❌ 已有任务 [{execution_lock.current_task}] 正在执行")
+        input("\n按回车返回..."); return state
+
+    if old_content:
+        print(f"\n  已有内容: {len(old_content)} 字")
+        print(f"\n  1 — 查看现有细纲")
+        print(f"  2 — 重新生成（覆盖）")
+        print(f"  3 — 输入修改意见后修改")
+        print(f"  0 — 返回")
+        c = input("\n  👉 请选择: ").strip()
+        if c == "0": return state
+        if c == "1":
+            _show_content(f"第{vol}卷细纲", old_content)
+            input("\n按回车返回..."); return state
+        if c == "2":
+            # 清空该卷再生成
+            if vol in outlines:
+                del outlines[vol]
+                state["detailed_outlines"] = outlines
+        if c == "3":
+            print(f"  ✏️ 请输入修改意见 (空行结束):")
+            fb = _input_multiline("  ")
+            if not fb.strip():
+                print(f"  ⚠ 未输入意见，取消")
+                input("\n按回车返回..."); return state
+            state["edit_feedback"] = f"修改第{vol}卷细纲：\n{fb}"
+
+    print(f"\n  🔄 正在生成第{vol}卷细纲...\n")
+    try:
+        result = run_detailed_outline_agent(state, llm)
+        new_outlines = result.get("detailed_outlines", {})
+        new_content = new_outlines.get(vol, "")
+        if not new_content:
+            print(f"  ❌ 生成失败，未获取到内容")
+            state.pop("edit_feedback", None)
+            input("\n按回车返回..."); return state
+
+        # ── 对比 / 保存 ──
+        _print_header(f"第{vol}卷细纲 — 生成完成")
+        print(f"  {len(new_content)} 字")
+        if old_content:
+            for _ in range(20):
+                print(f"\n  {'─' * 45}")
+                print(f"  1 — 保存新版    2 — 保留旧版")
+                print(f"  3 — 查看新版    4 — 查看旧版")
+                print(f"  0 — 返回")
+                c2 = input("\n  👉 请选择: ").strip()
+                if c2 == "1":
+                    outlines[vol] = new_content
+                    state["detailed_outlines"] = outlines
+                    state["detailed_outline"] = result.get("detailed_outline", "")
+                    state["chapter_count"] = result.get("chapter_count", state.get("chapter_count", 5))
+                    save_detailed_outline(project_dir, vol, new_content)
+                    print(f"  ✓ 已保存第{vol}卷细纲"); break
+                elif c2 == "2":
+                    print(f"  ✓ 保留旧版"); break
+                elif c2 == "3":
+                    _show_content(f"第{vol}卷细纲（新版）", new_content); input("\n按回车...")
+                elif c2 == "4":
+                    _show_content(f"第{vol}卷细纲（旧版）", old_content); input("\n按回车...")
+                elif c2 == "0":
+                    break
+        else:
+            # 首次生成
+            print(f"\n  Y — 保存    V — 查看    N — 放弃")
+            c2 = input("\n  👉 选择: ").strip().lower()
+            if c2 == "n":
+                print(f"  ✗ 已放弃")
+            else:
+                if c2 == "v":
+                    _show_content(f"第{vol}卷细纲", new_content)
+                outlines[vol] = new_content
+                state["detailed_outlines"] = outlines
+                state["detailed_outline"] = result.get("detailed_outline", "")
+                state["chapter_count"] = result.get("chapter_count", state.get("chapter_count", 5))
+                save_detailed_outline(project_dir, vol, new_content)
+                print(f"  ✓ 已保存第{vol}卷细纲")
+    except KeyboardInterrupt:
+        print(f"\n⏸ 已中断"); reset_interrupted()
+    except Exception as e:
+        print(f"\n  ❌ 错误: {e}")
+        import traceback; traceback.print_exc()
+    state.pop("edit_feedback", None)
+    input("\n按回车返回..."); return state
+
+
+def review_detailed_outline_volume_menu(project_dir, state, llm):
+    """按卷审查细纲"""
+    from project_manager import save_detailed_outline
+
+    total_vols = _get_volume_count(state)
+    outlines = state.get("detailed_outlines", {})
+
+    _print_header("审查 细纲（按卷）")
+    print(f"\n  当前卷数: {total_vols}")
+    for v in range(1, total_vols + 1):
+        content = outlines.get(v, "")
+        status = f"✓ {len(content)}字" if content else "○ 未生成"
+        print(f"    {v} — 第{v}卷细纲  [{status}]")
+    print(f"\n  0 — 返回")
+    print(f"  {'─' * 45}")
+
+    try:
+        vol = int(input("\n  👉 选择要审查的卷号: ").strip())
+    except ValueError:
+        print("  无效"); input("\n按回车返回..."); return state
+
+    if vol == 0:
+        return state
+    if not (1 <= vol <= total_vols):
+        print(f"  卷号应在 1-{total_vols} 之间")
+        input("\n按回车返回..."); return state
+
+    vol_content = outlines.get(vol, "")
+    if not vol_content:
+        print(f"  ❌ 第{vol}卷细纲尚未生成")
+        input("\n按回车返回..."); return state
+
+    # 将单卷内容注入 state 供审查
+    from agents.review_agent import run_review_agent
+    state["detailed_outline"] = vol_content
+
+    cfg = REVIEW_COMPONENTS["3"]
+    review_type, component_key, component_name, agent_import = cfg
+
+    state, action = _run_review_flow(
+        project_dir, state, llm, review_type, component_key,
+        f"第{vol}卷细纲", agent_import)
+    # action: "keep" | "modified" | "back"
+
+    # 如果修改了，回存到 volumes dict
+    if action == "modified":
+        new_content = state.get("detailed_outline", "")
+        if new_content and new_content != vol_content:
+            outlines[vol] = new_content
+            state["detailed_outlines"] = outlines
+            save_detailed_outline(project_dir, vol, new_content)
+            # 重建拼接版
+            parts = []
+            for v in sorted(outlines.keys()):
+                parts.append(f"## 第{v}卷细纲\n\n{outlines[v]}")
+            state["detailed_outline"] = "\n\n".join(parts)
+
+    return state
+
+
+# ============================================================
 # 项目菜单
 # ============================================================
 
@@ -994,7 +1369,7 @@ def project_menu(project_dir: str, project_name: str):
         print(f"{'─' * 50}")
         print("  1 — 世界观编辑    (← user_story)")
         print("  2 — 大纲编辑      (← user_story + 世界观)")
-        print("  3 — 人物编辑      (← 世界观 + 大纲)")
+        print("  3 — 人物编辑      (← 世界观 + 大纲)      A — 新增人物卡")
         print("  4 — 卷纲编辑      (← 世界观 + 大纲 + 人物)")
         print("  5 — 细纲编辑      (← 世界观 + 人物 + 卷纲)")
         print("  6 — 章节生成      (← 细纲 + 人物 + 世界观 + 大纲 + 事件记忆)")
@@ -1023,15 +1398,16 @@ def project_menu(project_dir: str, project_name: str):
         elif choice == "3":
             state = edit_characters(project_dir, state, llm)
 
+        elif choice == "A":
+            state = add_character_menu(project_dir, state, llm)
+
         elif choice == "4":
             from agents.volume_outline_agent import run_volume_outline_agent
             state = edit_mode(project_dir, state, "volume_outline", "卷纲",
                               lambda s, l: run_volume_outline_agent(s, l), llm)
 
         elif choice == "5":
-            from agents.detailed_outline_agent import run_detailed_outline_agent
-            state = edit_mode(project_dir, state, "detailed_outline", "细纲",
-                              lambda s, l: run_detailed_outline_agent(s, l), llm)
+            state = edit_detailed_outline_menu(project_dir, state, llm)
 
         elif choice == "6":
             state = generate_chapters_interactive(project_dir, state, llm)
@@ -1080,12 +1456,7 @@ def project_menu(project_dir: str, project_name: str):
                 except Exception as e:
                     print(f"  ✗ {name} 失败: {e}")
 
-            # 生成事件记忆
-            if not check_interrupt("事件记忆"):
-                print(f"  [事件记忆] 生成中...")
-                state = _generate_event_memory(project_dir, state, llm)
-
-            # 章节生成
+            # 章节生成 (事件记忆不再强制，可选通过菜单 E 手动生成)
             if not is_interrupted():
                 state = generate_chapters_interactive(project_dir, state, llm)
             else:

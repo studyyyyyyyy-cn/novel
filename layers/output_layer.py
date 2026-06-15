@@ -32,6 +32,13 @@ def output_layer(state: NovelState) -> dict:
     w("卷纲.md", state.get("volume_outline", "") or "（未生成）")
     w("细纲.md", state.get("detailed_outline", "") or "（未生成）")
 
+    # 按卷细纲
+    outlines = state.get("detailed_outlines", {})
+    if outlines:
+        from project_manager import save_detailed_outline
+        for vol, content in outlines.items():
+            save_detailed_outline(run_dir, vol, content)
+
     # 人物卡
     cards_dir = os.path.join(run_dir, "人物卡")
     os.makedirs(cards_dir, exist_ok=True)

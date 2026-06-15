@@ -67,6 +67,19 @@ class CharacterCardTool(BaseModel):
 
 
 # ============================================================
+# 新增人物Agent (依赖 user_input + world_setting + outline + existing_characters)
+# ============================================================
+class SingleCharacterTool(BaseModel):
+    thinking: str = Field(description="分析用户描述、世界观和大纲中已有角色，设计新角色的定位、关系和成长弧线。必须确认与已有设定无冲突。")
+    character_card: str = Field(
+        description="单个人物卡片的Markdown文档。以'## 身份_姓名'的二级标题开头。"
+        "含: 基本信息（姓名/年龄/身份/所属势力/活动区域）/ 性格特点 / 背景故事 / 核心动机 / 关系网（与已有角色的关系）/ 成长弧线。"
+        "所有设定必须与世界观和大纲严格一致，不得编造不存在的地点/势力/规则。"
+        "示例: ## 反派_暗影剑客\\n\\n### 基本信息\\n- 姓名: 墨渊\\n- 年龄: 32\\n- 身份: 铁墓城暗杀组织「影蛛」核心成员\\n..."
+    )
+
+
+# ============================================================
 # 卷纲Agent (依赖 world_setting + outline + character_cards, 2卷+)
 # ============================================================
 class VolumeOutlineTool(BaseModel):
@@ -94,10 +107,10 @@ class ChapterCountTool(BaseModel):
 
 
 # ============================================================
-# 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline + event_memory)
+# 章节Agent (依赖 detailed_outline + character_cards + world_setting + outline)
 # ============================================================
 class ChapterTool(BaseModel):
-    thinking: str = Field(description="回顾所有设定文档（世界观/大纲/细纲/人物/事件记忆），确认本章内容与全部一致")
+    thinking: str = Field(description="回顾所有设定文档（世界观/大纲/细纲/人物），确认本章内容与全部一致")
     chapter_title: str = Field(description="本章标题")
     chapter_content: str = Field(description="本章完整正文，3000字左右。所有细节（地名/势力/规则/人物行为）必须与世界观、大纲、细纲、人物设定严格一致。")
 

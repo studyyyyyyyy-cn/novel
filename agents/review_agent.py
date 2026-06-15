@@ -53,11 +53,20 @@ def _make_review_schema(review_type: str):
     return create_model(model_name, **fields), dimensions
 
 
+def _strip_leading_number(text: str) -> str:
+    """去除建议内容中 LLM 自带的编号前缀，避免与展示编号双重叠加。
+    例如 "1. 修改xxx" → "修改xxx"、"[2] 调整yyy" → "调整yyy"。
+    """
+    return re.sub(r'^[\[（(]?\d+[\]）).,、:：\s]+', '', text).strip()
+
+
 def _format_suggestions(suggestions: list) -> tuple[str, list[str]]:
-    """按优先级排序，格式化为 1.xxx\\n2.xxx，返回 (文本, 建议列表)"""
+    """按优先级排序，格式化为 1.xxx\\n2.xxx，返回 (文本, 建议列表)
+    建议内容中的编号前缀会被自动去除，确保展示编号与建议文本不冲突。
+    """
     sorted_s = sorted(suggestions, key=lambda s: getattr(s, "priority", 0), reverse=True)
-    texts = [s.content.strip() for s in sorted_s if s.content.strip()]
-    formatted = "\n".join(f"{i + 1}.{t}" for i, t in enumerate(texts))
+    texts = [_strip_leading_number(s.content.strip()) for s in sorted_s if s.content.strip()]
+    formatted = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(texts))
     return formatted, texts
 
 
